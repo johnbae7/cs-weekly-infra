@@ -1,0 +1,44 @@
+# ── 비밀값·접속 정보 (절대 커밋 금지) ──
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+kubeconfig*
+*.kubeconfig
+
+# ── Terraform ──
+# 로컬 작업 폴더 (provider 바이너리 등)
+.terraform/
+# 상태 파일: AWS 자원 ID·비밀값이 들어갈 수 있음. S3 backend에만 저장
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+# 변수 값 파일: 계정·IP 등 환경 값. 예시 파일만 커밋
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+# plan 결과물
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+# .terraform.lock.hcl 은 provider 버전 고정용이라 커밋합니다
+
+# ── Helm ──
+charts/*.tgz
+
+# ── 편집기·OS ──
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# ── 개인 작업 파일 ──
+*.local
+tmp/
