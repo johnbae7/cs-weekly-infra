@@ -32,6 +32,7 @@ AWS 서울 리전에 kubeadm 클러스터(컨트롤 플레인 1 + 워커 2)를 �
 | `terraform/bootstrap/` | Terraform 상태 저장용 S3 버킷. 처음 한 번만 실행 |
 | `terraform/main/` | VPC, 서브넷, 보안 그룹, IAM 역할, EC2, EIP |
 | `scripts/node-prep.sh` | 노드 준비 스크립트(커널 설정 → containerd → kubeadm·kubelet·kubectl) |
+| `k8s/traefik/values.yaml` | Ingress Controller(Traefik) Helm values. worker-1(EIP)에 hostPort 80·443 |
 
 ## 사용법
 
