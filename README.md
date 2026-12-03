@@ -16,7 +16,38 @@
 
 ## 현재 상태
 
-초기 설계 단계입니다. 구성이 확정되는 대로 이 문서를 갱신합니다.
+AWS 서울 리전에 kubeadm 클러스터(컨트롤 플레인 1 + 워커 2)를 구축했습니다(2026-12-03). 배포 설정·모니터링은 이어서 추가합니다.
+
+| 항목 | 값 |
+|---|---|
+| 노드 | Ubuntu 24.04 arm64, 컨트롤 플레인 t4g.medium 1대, 워커 t4g.large 2대 (모두 ap-northeast-2a) |
+| Kubernetes | v1.37 (kubeadm), containerd 2.x, Calico(VXLAN, Pod 대역 `192.168.0.0/16`) |
+| 네트워크 | VPC `10.0.0.0/16`, 퍼블릭 서브넷(NAT 없음), RDS용 DB 서브넷 2개, Ingress용 고정 IP(EIP) |
+| 노드 접속 | SSM Session Manager (22·6443 포트 열지 않음, 키 페어 없음) |
+
+## 폴더
+
+| 폴더 | 내용 |
+|---|---|
+| `terraform/bootstrap/` | Terraform 상태 저장용 S3 버킷. 처음 한 번만 실행 |
+| `terraform/main/` | VPC, 서브넷, 보안 그룹, IAM 역할, EC2, EIP |
+| `scripts/node-prep.sh` | 노드 준비 스크립트(커널 설정 → containerd → kubeadm·kubelet·kubectl) |
+
+## 사용법
+
+```bash
+# 인프라 생성 (AWS 자격 증명: aws login)
+cd terraform/main
+terraform init
+terraform plan -out=tfplan
+terraform apply tfplan
+
+# 노드 접속
+aws ssm start-session --target <인스턴스 ID>   # ID는 terraform output node_instance_ids
+
+# 각 노드에서 준비 → 컨트롤 플레인 kubeadm init → Calico → 워커 kubeadm join
+sudo bash node-prep.sh
+```
 
 ## 규칙
 
