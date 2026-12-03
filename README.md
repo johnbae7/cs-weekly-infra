@@ -22,7 +22,7 @@ AWS 서울 리전에 kubeadm 클러스터(컨트롤 플레인 1 + 워커 2)를 �
 |---|---|
 | 노드 | Ubuntu 24.04 arm64, 컨트롤 플레인 t4g.medium 1대, 워커 t4g.large 2대 (모두 ap-northeast-2a) |
 | Kubernetes | v1.37 (kubeadm), containerd 2.x, Calico(VXLAN, Pod 대역 `192.168.0.0/16`) |
-| 네트워크 | VPC `10.0.0.0/16`, 퍼블릭 서브넷(NAT 없음), RDS용 DB 서브넷 2개, Ingress용 고정 IP(EIP) |
+| 네트워크 | VPC `10.0.0.0/16`, 퍼블릭 서브넷(NAT 없음), RDS용 DB 서브넷 2개, Ingress용 고정 IP(EIP). 외부에 열린 포트는 80 하나(443은 HTTPS 전환 때) |
 | 노드 접속 | SSM Session Manager (22·6443 포트 열지 않음, 키 페어 없음) |
 
 ## 폴더
@@ -33,6 +33,7 @@ AWS 서울 리전에 kubeadm 클러스터(컨트롤 플레인 1 + 워커 2)를 �
 | `terraform/main/` | VPC, 서브넷, 보안 그룹, IAM 역할, EC2, EIP |
 | `scripts/node-prep.sh` | 노드 준비 스크립트(커널 설정 → containerd → kubeadm·kubelet·kubectl) |
 | `k8s/traefik/values.yaml` | Ingress Controller(Traefik) Helm values. worker-1(EIP)에 hostPort 80·443 |
+| `docs/operations.md` | 운영 문서(인계용): 켜기·끄기·접속, CSR 승인 기준, 실제 IP 확인 기록, 배포 방식, HTTPS 계획, 정리 순서 |
 
 ## 사용법
 

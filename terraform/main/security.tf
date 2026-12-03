@@ -4,7 +4,8 @@
 #   - 같은 보안 그룹끼리 전체 허용 (노드 간 통신)
 #     단순화한 설정입니다. kubeadm 필요 포트(6443, 2379-2380, 10250, 10257, 10259 등)와
 #     CNI 포트가 정해지면 포트 단위로 좁힐 예정 (4주차 보안 개선)
-#   - 80, 443: 인터넷 → Ingress
+#   - 80: 인터넷 → Ingress (외부에 열린 포트는 이것 하나)
+#   - 443: HTTPS 전환 전까지 닫아 둠 (아래 주석 참고)
 #   - 22(SSH), 6443(API 서버)은 열지 않음: 노드 접속은 SSM Session Manager,
 #     kubectl 은 SSM 포트 포워딩으로 접근
 # 아웃바운드
@@ -34,14 +35,17 @@ resource "aws_vpc_security_group_ingress_rule" "http" {
   to_port           = 80
 }
 
-resource "aws_vpc_security_group_ingress_rule" "https" {
-  security_group_id = aws_security_group.nodes.id
-  description       = "HTTPS to Ingress"
-  cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "tcp"
-  from_port         = 443
-  to_port           = 443
-}
+# 443(HTTPS)은 HTTPS 전환(도메인·인증서 준비) 때 아래 규칙을 다시 추가합니다.
+# 그 전에는 쓰지 않는 포트라 닫아 둡니다(열려 있으면 Traefik 이 자체 서명 기본 인증서로 응답함).
+#
+# resource "aws_vpc_security_group_ingress_rule" "https" {
+#   security_group_id = aws_security_group.nodes.id
+#   description       = "HTTPS to Ingress"
+#   cidr_ipv4         = "0.0.0.0/0"
+#   ip_protocol       = "tcp"
+#   from_port         = 443
+#   to_port           = 443
+# }
 
 resource "aws_vpc_security_group_egress_rule" "all" {
   security_group_id = aws_security_group.nodes.id

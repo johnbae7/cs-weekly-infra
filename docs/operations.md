@@ -1,0 +1,216 @@
+# 운영 문서 (인계용)
+
+클러스터를 켜고 끄는 방법, 접속, 보안 관련 승인 기준, 확인 기록, 배포·HTTPS 계획을 모았습니다.
+구성 요약은 [README](../README.md), 앱과 맞춘 값은 앱 저장소 [`docs/contract.md`](https://github.com/johnbae7/cs-weekly/blob/main/docs/contract.md)를 봅니다.
+
+> 마지막 갱신: 2026-12-03 · 작성: 인프라 담당
+
+## 1. 외부 노출 범위 (2026-12-03 확인)
+
+노드 3대는 보안 그룹 `cs-weekly-nodes` 하나만 씁니다(`terraform/main/security.tf`).
+
+| 방향 | 프로토콜·포트 | 출처·대상 | 용도 |
+|---|---|---|---|
+| 인바운드 | 전체 | **같은 보안 그룹(자기 참조)** | 노드끼리만 통신. 4주차에 포트 단위로 좁힘(7절) |
+| 인바운드 | TCP 80 | 0.0.0.0/0 | 인터넷 → Ingress(Traefik). **외부에 열린 포트는 이것 하나** |
+| 아웃바운드 | 전체 | 0.0.0.0/0 | SSM, 이미지 레지스트리, 외부 LLM API 등 |
+
+- 22(SSH), 6443(API 서버), 10250(kubelet)은 외부에 열지 않습니다. 노드 접속은 SSM Session Manager, `kubectl`은 SSM 포트 포워딩을 씁니다.
+- 443은 HTTPS 전환 때 엽니다(6절). 그 전에는 닫아 둡니다(2026-12-03 닫음).
+
+확인 명령:
+
+```bash
+aws ec2 describe-security-group-rules \
+  --filters Name=group-id,Values=<노드 보안 그룹 ID> \
+  --query 'SecurityGroupRules[].[IsEgress,IpProtocol,FromPort,ToPort,CidrIpv4,ReferencedGroupInfo.GroupId]' \
+  --output table
+```
+
+## 2. 켜기·끄기와 접속
+
+평일 09~18시만 켜고 나머지 시간은 중지합니다. 중지 중에도 EBS 볼륨과 EIP 요금은 나갑니다(하루 약 $0.4).
+
+```bash
+# 켜기 (컨트롤 플레인 → 워커 순서 권장. 한 번에 켜도 1~2분 뒤 복구됨)
+aws ec2 start-instances --instance-ids <control-plane ID> <worker-1 ID> <worker-2 ID>
+
+# 끄기
+aws ec2 stop-instances --instance-ids <worker-1 ID> <worker-2 ID> <control-plane ID>
+```
+
+인스턴스 ID는 `cd terraform/main && terraform output node_instance_ids`로 봅니다.
+사설 IP와 EIP는 중지했다 켜도 바뀌지 않아서 클러스터는 그대로 돌아옵니다.
+
+**노드 셸 접속**
+
+```bash
+aws ssm start-session --target <인스턴스 ID>
+# 세션은 /usr/bin 같은 곳에서 시작하므로 파일 작업 전에 cd ~
+```
+
+**노트북에서 kubectl** (6443을 열지 않고 SSM 터널로 접속)
+
+```bash
+# 터널 열기 (이 창은 켜 둔 채로)
+aws ssm start-session --target <control-plane ID> \
+  --document-name AWS-StartPortForwardingSession \
+  --parameters '{"portNumber":["6443"],"localPortNumber":["6443"]}'
+
+# 다른 창에서
+export KUBECONFIG=~/.kube/cs-weekly.conf
+kubectl get nodes
+```
+
+`~/.kube/cs-weekly.conf`는 컨트롤 플레인의 `/etc/kubernetes/admin.conf`를 복사해 `server:`를 `https://127.0.0.1:6443`으로 바꾼 파일입니다.
+클러스터 관리자 자격 증명이므로 `chmod 600`으로 두고, 저장소·메신저에 올리지 않습니다.
+API 서버 인증서에 `127.0.0.1`·`localhost`가 들어 있어서(`kubeadm init --apiserver-cert-extra-sans`) 이 주소로 검증이 통과합니다.
+
+## 3. kubelet 서버 인증서(CSR) 승인 기준
+
+metrics-server가 kubelet 인증서를 검증하도록(`--kubelet-insecure-tls`를 쓰지 않음) kubelet이 `serverTLSBootstrap: true`로 클러스터 CA에 서버 인증서를 요청합니다.
+이 요청(CSR)은 **자동 승인되지 않습니다.** 노드가 다른 노드의 이름·IP로 인증서를 받으면 그 노드를 사칭할 수 있기 때문입니다.
+
+**승인이 필요한 때**: 노드를 새로 붙였을 때, 인증서를 갱신할 때(기본 약 1년), kubelet 설정을 다시 만들었을 때
+
+**승인 기준 (모두 맞아야 승인)**
+
+1. `signerName`이 `kubernetes.io/kubelet-serving`이다
+2. 요청자(`REQUESTOR`, `spec.username`)가 `system:node:<노드명>`이다
+3. 인증서 주체가 `CN=system:node:<2번과 같은 노드명>`, `O=system:nodes`이다
+4. SAN에 **그 노드 자신의** 호스트 이름과 사설 IP만 있다(`kubectl get nodes -o wide`의 NAME·INTERNAL-IP와 대조)
+5. 하나라도 다르면 승인하지 않고 거부한다: `kubectl certificate deny <CSR 이름>`
+
+**확인 명령**
+
+```bash
+# 대기 중인 kubelet-serving CSR
+kubectl get csr --field-selector=spec.signerName=kubernetes.io/kubelet-serving
+
+# CSR 내용 열기 (주체와 SAN)
+kubectl get csr <CSR 이름> -o jsonpath='{.spec.request}' | base64 -d \
+  | openssl req -noout -subject -text | grep -E 'subject=|DNS:|IP Address'
+
+# 노드 이름·사설 IP와 대조
+kubectl get nodes -o wide
+
+# 기준을 모두 만족하면 승인
+kubectl certificate approve <CSR 이름>
+```
+
+**2026-12-03 승인 기록**
+
+| CSR | 요청자 | 주체 | SAN | 판단 |
+|---|---|---|---|---|
+| csr-8tntr | `system:node:ip-10-0-1-34` | `CN=system:node:ip-10-0-1-34`, `O=system:nodes` | `DNS:ip-10-0-1-34`, `IP:10.0.1.34` | 승인 (컨트롤 플레인) |
+| csr-c9p84 | `system:node:ip-10-0-1-147` | `CN=system:node:ip-10-0-1-147`, `O=system:nodes` | `DNS:ip-10-0-1-147`, `IP:10.0.1.147` | 승인 (worker-1) |
+| csr-wn7fc | `system:node:ip-10-0-1-141` | `CN=system:node:ip-10-0-1-141`, `O=system:nodes` | `DNS:ip-10-0-1-141`, `IP:10.0.1.141` | 승인 (worker-2) |
+
+## 4. 노드 추가
+
+1. Terraform에서 `worker_count`를 늘리고 apply
+2. 새 노드에 SSM으로 접속해 `sudo bash node-prep.sh` (저장소 `scripts/node-prep.sh`)
+3. 컨트롤 플레인에서 join 명령 만들기: `sudo kubeadm token create --print-join-command` (토큰은 24시간 유효, 저장소·메신저에 남기지 않음)
+4. 새 노드에서 `sudo` + 3번 명령
+5. 새 노드의 kubelet 설정에 `serverTLSBootstrap: true`가 들어갔는지 확인(`kubelet-config` ConfigMap에 넣어 두어 join 때 자동으로 들어감) → 3절 기준으로 CSR 승인
+6. `kubectl get nodes`에서 Ready, `calico-node`가 그 노드에 Running인지 확인
+
+## 5. 실제 접속 IP 전달 확인 (보안 검증 증거)
+
+앱은 `X-Forwarded-For`의 **마지막 값**을 접속 IP로 씁니다(로그인·가입 횟수 제한, `security_events.ip`).
+Traefik이 SNAT 없이 실제 접속 주소를 받는지, 클라이언트가 보낸 가짜 `X-Forwarded-For`를 그대로 넘기지 않는지 확인했습니다.
+
+**구성**: Traefik을 worker-1(EIP)에 hostPort 80으로 노출(`k8s/traefik/values.yaml`). kube-proxy·NodePort를 거치지 않아 출발지 주소가 바뀌지 않습니다.
+
+**방법 (2026-12-03)**: 받은 요청 정보를 그대로 돌려주는 시험 앱 `traefik/whoami`를 Ingress로 열고 노트북에서 요청
+
+```bash
+kubectl create deployment whoami --image=traefik/whoami
+kubectl expose deployment whoami --port=80
+kubectl create ingress whoami --rule="/*=whoami:80"
+
+curl -s https://checkip.amazonaws.com                    # 노트북의 공인 IP
+curl -s http://<EIP>/ | grep -E 'X-Forwarded-For|X-Real-Ip'
+curl -s -H "X-Forwarded-For: 1.2.3.4" http://<EIP>/ | grep -E 'X-Forwarded-For|X-Real-Ip'
+
+kubectl delete ingress,service,deployment whoami          # 시험 뒤 삭제
+```
+
+**결과** (공개 저장소라 노트북 공인 IP는 `58.235.x.x`로 가림)
+
+| 요청 | 앱에 도착한 `X-Forwarded-For` | `X-Real-Ip` | 판단 |
+|---|---|---|---|
+| 노트북에서 그냥 요청 | `58.235.x.x` (노트북 공인 IP와 같음) | `58.235.x.x` | 실제 접속 IP 전달됨, SNAT 없음 |
+| 가짜 헤더 `X-Forwarded-For: 1.2.3.4`를 넣은 요청 | `58.235.x.x` (`1.2.3.4` 없음) | `58.235.x.x` | Traefik이 신뢰하지 않는 출처의 헤더를 버리고 자기가 본 주소로 새로 씀 |
+
+**앱 배포 뒤 추가할 확인**: 로그인 실패·성공 뒤 `security_events.ip`에 실제 접속 IP가 남는지, 가짜 헤더를 넣고 로그인했을 때도 실제 IP가 남는지. 결과는 이 절에 추가합니다(1차 배포 점검 항목, 앱 쪽 확인과 함께).
+
+## 6. 배포 방식
+
+6443(API 서버)을 외부에 열지 않았으므로 GitHub Actions가 클러스터에 직접 `kubectl`로 배포할 수 없습니다.
+클러스터가 Git의 변경을 **끌어오는(pull) GitOps** 방식으로 갑니다.
+
+```
+앱 저장소 push → Actions: linux/arm64 이미지 빌드 → GHCR 업로드 (태그 = 커밋 SHA)
+              → 인프라 저장소의 이미지 태그를 새 SHA로 바꾸는 커밋(또는 PR)
+클러스터 안 Argo CD → 인프라 저장소 변경 감지 → 롤링 업데이트
+```
+
+- 클러스터로 들어오는 포트가 필요 없고, Actions에 AWS 권한·kubeconfig를 주지 않습니다.
+- 배포 기록이 인프라 저장소 커밋으로 남고, 롤백은 그 커밋을 되돌리는 것입니다.
+- 필요한 것: 앱 저장소 Actions가 인프라 저장소에 쓸 수 있는 권한(fine-grained 토큰 또는 GitHub App). 대안은 Argo CD Image Updater가 GHCR을 직접 보는 방식(정할 때 이 절 갱신).
+- **일정**: 1차 배포(12/4)는 인프라 담당이 SSM 터널로 `helm`·`kubectl`로 직접 배포 → Argo CD는 12/16 통합 전에 붙임.
+
+## 7. HTTPS 전환 계획
+
+| 단계 | 시한 |
+|---|---|
+| 도메인 결정(팀원 보유 도메인 사용 여부, 하위 도메인 위임 가능 여부) | 12/8(월) |
+| cert-manager + Let's Encrypt, Traefik TLS, 보안 그룹 443 열기 | 12/10(수) |
+| 12/11 중간 발표는 https로 | 12/11(목) |
+
+**원칙**: https 전에는 실제 데이터를 넣지 않습니다(지금은 가상 데이터). http 기간에는 테스트 계정만 쓰고 다른 곳에서 쓰는 비밀번호를 쓰지 않습니다.
+
+**전환 순서**
+
+1. DNS: 도메인 A 레코드 → EIP
+2. cert-manager 설치, Let's Encrypt ClusterIssuer(HTTP-01)
+3. `security.tf`의 443 규칙 주석을 풀고 apply
+4. Ingress에 TLS 설정. **첫날은 http 경로도 살려 둠**(리디렉션은 확인 뒤)
+5. 앱 `APP_BASE_URL=https://<도메인>`, `GOOGLE_*` 설정 → backend 재시작
+6. 확인 뒤 http → https 리디렉션, HSTS 추가
+
+**HSTS 주의**: HSTS(`Strict-Transport-Security`)는 브라우저가 정한 기간 동안 "이 사이트는 https로만"을 기억합니다.
+처음부터 길게 두면 http로 되돌릴 수 없으므로 **`max-age=300`(5분)으로 시작**해 안정화 뒤 늘립니다. `preload`는 쓰지 않습니다.
+
+**되돌리는 절차** (인증서 발급 실패, https 접속 장애 때)
+
+1. Ingress에서 TLS 설정과 http → https 리디렉션을 뺌
+2. 앱 `APP_BASE_URL=http://<고정 IP>`(포트 없이)로 되돌리고 backend 재시작
+3. `GOOGLE_*`를 비움(Google 로그인은 도메인·https 필요)
+4. 쿠키 `Secure` 속성이 바뀌므로 사용자는 다시 로그인
+5. 443 규칙은 원인을 고칠 때까지 두거나 다시 닫음
+
+## 8. 4주차 보안 그룹 축소 때 참고
+
+노드 간 전체 허용을 포트 단위로 좁힐 때 이 클러스터에서 실제로 쓰는 것:
+
+| 포트·프로토콜 | 용도 | 비고 |
+|---|---|---|
+| 6443/TCP | API 서버 | 워커 → 컨트롤 플레인 |
+| 10250/TCP | kubelet | 컨트롤 플레인·metrics-server → 각 노드 |
+| 2379–2380/TCP | etcd | 컨트롤 플레인 안(노드 1대라 노드 간 불필요할 수 있음, 확인) |
+| **4789/UDP** | Calico VXLAN | 이 클러스터는 **VXLAN**(IP-in-IP 아님). AWS source/dest check 때문에 항상 캡슐화로 설정 |
+| **5473/TCP** | Calico Typha | 설치되어 있음(calico-typha) |
+| 179/TCP | Calico BGP | VXLAN 모드에서 쓰는지 확인 필요: `kubectl get installation default -o jsonpath='{.spec.calicoNetwork.bgp}'` |
+| 80/TCP (외부) | Ingress | hostPort, worker-1 |
+
+축소 전 규칙을 기록해 두고, 축소 직후 노드 Ready·노드 간 Pod 통신·DNS·`kubectl top`·외부 접속을 확인합니다(앱 저장소 `docs/memo-infra.md` 12번 시험 순서).
+
+## 9. 정리(삭제) 순서 (12/28 발표 뒤)
+
+1. 클러스터 안 자원 정리(PVC로 생긴 EBS 볼륨 등 Terraform 밖 자원)
+2. `cd terraform/main && terraform destroy`
+3. 상태 버킷 비우기(버전 관리를 켜 두어서 **모든 버전**까지 지워야 함)
+4. `cd terraform/bootstrap && terraform destroy`
+5. 콘솔에서 남은 자원 확인(Tag Editor `Project=cs-weekly`, Billing)
