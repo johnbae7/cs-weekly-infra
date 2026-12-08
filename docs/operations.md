@@ -236,7 +236,8 @@ backend Pod → 워커 노드(tag:k8s) ══ Tailscale(WireGuard) ══▶ DB 
 | 디스크 암호화 | macOS **FileVault 켜짐**(2026-12-07 확인). 이전할 장비도 디스크 암호화(LUKS 등) 필요 |
 | 방화벽 | macOS 방화벽 켜짐. DB 포트는 `127.0.0.1`에만 바인딩, tailnet은 `tailscale serve`로만 노출 |
 | 접근 정책 | [`tailscale/policy.hujson`](../tailscale/policy.hujson): `tag:k8s` → `tag:db` tcp 5432만, 저장할 때 자동 시험 |
-| 앱 연결 | `DATABASE_URL`·`MIGRATION_DATABASE_URL` 호스트 = DB 장비 tailnet 주소, `sslmode=disable`(VPN 구간 암호화) |
+| 앱 연결 | `DATABASE_URL`·`MIGRATION_DATABASE_URL` 호스트 = DB 장비 tailnet 주소, **`sslmode=require`** |
+| DB TLS (2026-12-08) | PostgreSQL `ssl=on`(자체 서명, TLS 1.2 이상), `pg_hba.conf`는 `hostssl`만 허용 → **평문 접속 거부**. Tailscale 구간 암호화에 더해 DB 연결 자체도 암호화(보안 담당 의견). `tailscale serve --tcp`는 TCP를 그대로 넘기므로 Pod ↔ PostgreSQL 끝까지 TLS. `require`는 인증서를 검증하지 않음 → `verify-full`은 4주차 검토 |
 | 백업 | `onprem-db/backup.sh`: `pg_dump -Fc` + `pg_dumpall --globals-only` → 장비 `~/cs-weekly-db-backups`(7일) + **S3 `cs-weekly-db-backup-<계정ID>`**(SSE-S3, 퍼블릭 차단, **30일 뒤 자동 삭제**) |
 | 교육 종료 뒤 삭제 | 장비: `onprem-db/README.md` 7절, S3: 9절 2번 |
 
@@ -244,14 +245,14 @@ backend Pod → 워커 노드(tag:k8s) ══ Tailscale(WireGuard) ══▶ DB 
 
 **Pod → DB 접속 시험 (2026-12-07)**
 
-워커마다 Pod를 하나씩 띄워(`postgres:18` 이미지, `nodeName` 지정) 소유자 계정으로 로그인했습니다. 비밀번호는 임시 Secret으로만 넘기고 시험 뒤 삭제했습니다.
+워커마다 Pod를 하나씩 띄워(`postgres:18` 이미지, `nodeName` 지정) 소유자 계정으로 로그인했습니다(12/7 시험은 TLS 적용 전. 12/8부터는 `sslmode=require`로 시험). 비밀번호는 임시 Secret으로만 넘기고 시험 뒤 삭제했습니다.
 
 ```bash
 kubectl create secret generic db-conn-test --from-literal=PGPASSWORD="<onprem-db/.env 의 CS_OWNER_PASSWORD>"
 kubectl run dbtest --rm -i --restart=Never --image=postgres:18 \
   --overrides='{"spec":{"nodeName":"<노드>","containers":[{"name":"dbtest","image":"postgres:18",
     "envFrom":[{"secretRef":{"name":"db-conn-test"}}],
-    "command":["sh","-c","pg_isready -h <DB tailnet 주소> -p 5432 -d cs_weekly; psql \"host=<DB tailnet 주소> port=5432 dbname=cs_weekly user=cs_owner sslmode=disable\" -Atc \"select current_user, current_database(), current_setting('server_version')\""]}]}}'
+    "command":["sh","-c","pg_isready -h <DB tailnet 주소> -p 5432 -d cs_weekly; psql \"host=<DB tailnet 주소> port=5432 dbname=cs_weekly user=cs_owner sslmode=require\" -Atc \"select current_user, current_database(), current_setting('server_version'), (select ssl from pg_stat_ssl where pid = pg_backend_pid())\""]}]}}'
 kubectl delete secret db-conn-test
 ```
 

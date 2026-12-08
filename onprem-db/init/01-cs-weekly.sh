@@ -2,7 +2,7 @@
 # 데이터 폴더가 비어 있을 때 한 번만 실행됩니다(postgres 공식 이미지의 /docker-entrypoint-initdb.d).
 # 1) 소유자 계정 cs_owner 생성: 로그인, CREATEROLE(apply_roles 가 cs_app 을 만들기 위해), 슈퍼유저 아님
 # 2) 앱 DB cs_weekly 생성: 소유자 cs_owner, UTF-8 (정렬 규칙은 initdb 의 내장 C.UTF-8 을 따름)
-# 3) 접속 허용 규칙을 /etc/cs-weekly/pg_hba.conf 로 교체 (초기화 뒤 서버가 다시 시작할 때 적용)
+# 3) 접속 허용 규칙을 데이터 폴더에도 복사 (실제 서버는 compose.yaml 의 hba_file 로 저장소 파일을 직접 씀)
 # 앱 계정 cs_app 은 여기서 만들지 않습니다. 마이그레이션 뒤 앱 저장소의 `python -m scripts.apply_roles` 가 만듭니다.
 set -euo pipefail
 
