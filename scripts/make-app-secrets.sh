@@ -72,6 +72,7 @@ for name in server migration; do
 done
 
 # 비어 있는 값 알림(값 자체는 출력하지 않음)
-for k in SMTP_USER SMTP_PASSWORD ANTHROPIC_API_KEY GEMINI_API_KEY; do
+# GEMINI_API_KEY 는 쓰지 않음(앱 담당 12/8)이라 비어 있어도 알리지 않음
+for k in SMTP_USER SMTP_PASSWORD ANTHROPIC_API_KEY; do
   [ -n "${!k}" ] || echo "  주의: $k 가 비어 있습니다(Parameter Store $PREFIX/$k 없음)" >&2
 done

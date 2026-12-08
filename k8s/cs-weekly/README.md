@@ -76,5 +76,5 @@ helm rollback cs-weekly -n cs-weekly
 
 ## 5. 정할 것
 
-- `CLAUDE_MODEL`, `GEMINI_MODEL`(Q-5): 앱 담당에게 확인. 비어 있으면 그 업체를 건너뛰어 보고서 생성이 실패합니다.
+- (해결 12/8) `CLAUDE_MODEL=claude-opus-5-5`, Gemini 는 쓰지 않음(`GEMINI_MODEL` 비움 → 건너뜀).
 - 요청 제한 값(분당 20)은 시연 중 막히지 않는지 보고 조정합니다.
