@@ -13,10 +13,10 @@ backend Pod → 워커 노드(tag:k8s) ══ Tailscale ══▶ DB 장비(tag:
 | 이미지 | `postgres:18` (2026-12-07 기준 18.7) |
 | DB / 인코딩 / 정렬 | `cs_weekly` / UTF-8 / PostgreSQL 내장 `C.UTF-8` (장비를 옮겨도 정렬 결과가 같음) |
 | 계정 | `postgres`(슈퍼유저, **컨테이너 안에서만**), `cs_owner`(소유자, CREATEROLE, 슈퍼유저 아님), `cs_app`(앱, 앱 저장소 `apply_roles`가 생성) |
-| 접속 허용 | `pg_hba.conf`: 네트워크로는 `cs_weekly`에 `cs_owner`·`cs_app`만 SCRAM 비밀번호, 나머지 거부 |
+| 접속 허용 | `pg_hba.conf`(저장소 파일을 그대로 사용): 네트워크로는 **TLS 접속(`hostssl`)**만, `cs_weekly`에 `cs_owner`·`cs_app`만 SCRAM 비밀번호, 나머지(평문 접속, 슈퍼유저) 거부 |
 | 노출 | 포트는 `127.0.0.1:5432`에만. tailnet에는 `tailscale serve`로만(같은 와이파이의 다른 기기에서는 안 보임) |
 | 접근 정책 | `tailscale/policy.hujson`: `tag:k8s` → `tag:db` 5432만 |
-| TLS | 쓰지 않음(`sslmode=disable`). Tailscale(WireGuard) 구간이 암호화됨. 앱 담당과 합의(PR #5), 최종 판단 보안 담당 |
+| TLS | **켬**(자체 서명 인증서, TLS 1.2 이상). 앱은 `sslmode=require`. Tailscale 구간 암호화에 더해 DB 연결 자체도 암호화(보안 담당 의견, 2026-12-08). `require`는 서버 인증서를 검증하지 않음 → `verify-full`은 4주차 검토 |
 
 ## 1. 처음 구축
 
@@ -29,13 +29,20 @@ cd onprem-db
 umask 077 && printf 'POSTGRES_PASSWORD=%s\nCS_OWNER_PASSWORD=%s\nCS_APP_PASSWORD=%s\n' \
   "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env
 
+# 서버 인증서·키 (1년, 저장소 밖 certs/ 에 생성, .gitignore 대상)
+mkdir -p certs && (cd certs && umask 077 && openssl req -new -x509 -days 365 -nodes \
+  -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -keyout server.key -out server.crt \
+  -subj "/CN=cs-weekly-db" -addext "subjectAltName=DNS:cs-weekly-db,DNS:localhost,IP:<tailnet 주소>,IP:127.0.0.1")
+
 docker compose up -d
 docker compose ps                                   # (healthy)
 tailscale serve --bg --tcp 5432 tcp://127.0.0.1:5432
 tailscale serve status                              # tcp://<tailnet 주소>:5432 (tailnet only)
 ```
 
-`init/01-cs-weekly.sh`는 **데이터 볼륨이 비어 있을 때 한 번만** 실행됩니다(cs_owner, cs_weekly, pg_hba.conf).
+`init/01-cs-weekly.sh`는 **데이터 볼륨이 비어 있을 때 한 번만** 실행됩니다(cs_owner, cs_weekly). 접속 규칙은 `compose.yaml`의 `hba_file`로 저장소의 `pg_hba.conf`를 직접 쓰므로, 규칙을 바꾸면 `docker compose restart`만 하면 됩니다.
+
+**인증서 갱신**: 만료(1년) 전에 같은 명령으로 다시 만들고 `docker compose restart`. `require` 방식이라 앱 쪽 변경은 없습니다. 장비 이전 때는 새 장비에서 새로 만들면 됩니다(백업 대상 아님).
 
 ## 2. 확인 (2026-12-07 결과)
 
@@ -48,9 +55,14 @@ docker exec cs-weekly-db psql -U postgres \
 # 슈퍼유저 네트워크 접속은 거부돼야 함 → "pg_hba.conf rejects connection"
 docker exec cs-weekly-db psql -h 127.0.0.1 -U postgres -d postgres -c "select 1"
 
-# 소유자 네트워크 접속은 돼야 함
-docker exec cs-weekly-db sh -c 'PGPASSWORD="$CS_OWNER_PASSWORD" psql -h 127.0.0.1 -U cs_owner -d cs_weekly -c "select current_user"'
+# 소유자 TLS 접속은 돼야 함 (ssl = t)
+docker exec cs-weekly-db sh -c 'PGPASSWORD="$CS_OWNER_PASSWORD" psql "host=127.0.0.1 dbname=cs_weekly user=cs_owner sslmode=require" -Atc "select current_user, ssl, version from pg_stat_ssl where pid = pg_backend_pid()"'
+
+# 평문 접속은 거부돼야 함 → "no encryption"
+docker exec cs-weekly-db sh -c 'PGPASSWORD="$CS_OWNER_PASSWORD" psql "host=127.0.0.1 dbname=cs_weekly user=cs_owner sslmode=disable" -c "select 1"'
 ```
+
+2026-12-08 TLS 적용 뒤: `cs_app`·`cs_owner` + `sslmode=require` 접속(TLS 1.3), 평문 접속 거부, 슈퍼유저 거부 확인.
 
 클러스터에서 확인(워커마다 Pod 하나씩, 비밀번호는 임시 Secret): `docs/operations.md` 10절.
 

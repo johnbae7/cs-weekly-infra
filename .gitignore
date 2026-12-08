@@ -42,3 +42,6 @@ Thumbs.db
 # ── 개인 작업 파일 ──
 *.local
 tmp/
+
+# 온프레미스 DB 서버 인증서·키 (DB 장비에서 생성, 커밋 금지)
+onprem-db/certs/
