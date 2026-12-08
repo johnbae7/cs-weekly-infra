@@ -3,7 +3,7 @@
 클러스터를 켜고 끄는 방법, 접속, 보안 관련 승인 기준, 확인 기록, 배포·HTTPS 계획을 모았습니다.
 구성 요약은 [README](../README.md), 앱과 맞춘 값은 앱 저장소 [`docs/contract.md`](https://github.com/johnbae7/cs-weekly/blob/main/docs/contract.md)를 봅니다.
 
-> 마지막 갱신: 2026-12-03 · 작성: 인프라 담당
+> 마지막 갱신: 2026-12-08 · 작성: 인프라 담당
 
 ## 1. 외부 노출 범위 (2026-12-03 확인)
 
@@ -16,7 +16,8 @@
 | 아웃바운드 | 전체 | 0.0.0.0/0 | SSM, 이미지 레지스트리, 외부 LLM API 등 |
 
 - 22(SSH), 6443(API 서버), 10250(kubelet)은 외부에 열지 않습니다. 노드 접속은 SSM Session Manager, `kubectl`은 SSM 포트 포워딩을 씁니다.
-- 443은 HTTPS 전환 때 엽니다(6절). 그 전에는 닫아 둡니다(2026-12-03 닫음).
+- 443은 HTTPS 전환 때 엽니다(7절). 그 전에는 닫아 둡니다(2026-12-03 닫음).
+- 워커 노드와 온프레미스 DB는 Tailscale로 연결합니다(10절). Tailscale은 노드가 **밖으로** 연결하는 방식이라 보안 그룹에 포트를 새로 열지 않았습니다. tailnet 안에서는 정책상 `tag:k8s` → `tag:db` 5432만 허용합니다.
 
 확인 명령:
 
@@ -41,6 +42,8 @@ aws ec2 stop-instances --instance-ids <worker-1 ID> <worker-2 ID> <control-plane
 
 인스턴스 ID는 `cd terraform/main && terraform output node_instance_ids`로 봅니다.
 사설 IP와 EIP는 중지했다 켜도 바뀌지 않아서 클러스터는 그대로 돌아옵니다.
+
+**켜는 순서 (온프레미스 DB를 쓰므로)**: DB 장비에서 Docker 실행 확인 → **Tailscale Connect** → 인스턴스 시작. DB 장비가 tailnet에 없으면 backend가 NotReady(화면 503)가 됩니다(10절).
 
 **노드 셸 접속**
 
@@ -113,7 +116,8 @@ kubectl certificate approve <CSR 이름>
 3. 컨트롤 플레인에서 join 명령 만들기: `sudo kubeadm token create --print-join-command` (토큰은 24시간 유효, 저장소·메신저에 남기지 않음)
 4. 새 노드에서 `sudo` + 3번 명령
 5. 새 노드의 kubelet 설정에 `serverTLSBootstrap: true`가 들어갔는지 확인(`kubelet-config` ConfigMap에 넣어 두어 join 때 자동으로 들어감) → 3절 기준으로 CSR 승인
-6. `kubectl get nodes`에서 Ready, `calico-node`가 그 노드에 Running인지 확인
+6. 워커라면 Tailscale 가입: Tailscale 관리 콘솔에서 인증 키 생성(Reusable, **Ephemeral 끔**, Tags `tag:k8s`, 짧은 만료) → 노드에서 `curl -fsSL https://tailscale.com/install.sh | sh` → `read -rs TS_KEY` 로 키 입력(명령 기록에 남지 않게) → `sudo tailscale up --auth-key="$TS_KEY" --hostname=cs-weekly-worker-N --accept-dns=false` → `unset TS_KEY` → 등록 뒤 키 Revoke. `--accept-dns=false`는 노드 DNS 설정(CoreDNS의 상위 DNS)을 바꾸지 않기 위함
+7. `kubectl get nodes`에서 Ready, `calico-node`가 그 노드에 Running인지, **Calico 노드 주소가 10.0.1.x인지**(100.x면 `k8s/calico/README.md` 설정 ② 확인)
 
 ## 5. 실제 접속 IP 전달 확인 (보안 검증 증거)
 
@@ -210,7 +214,52 @@ kubectl delete ingress,service,deployment whoami          # 시험 뒤 삭제
 ## 9. 정리(삭제) 순서 (12/28 발표 뒤)
 
 1. 클러스터 안 자원 정리(PVC로 생긴 EBS 볼륨 등 Terraform 밖 자원)
-2. `cd terraform/main && terraform destroy`
-3. 상태 버킷 비우기(버전 관리를 켜 두어서 **모든 버전**까지 지워야 함)
-4. `cd terraform/bootstrap && terraform destroy`
-5. 콘솔에서 남은 자원 확인(Tag Editor `Project=cs-weekly`, Billing)
+2. DB 백업 버킷 비우기(`cs-weekly-db-backup-<계정ID>`, 버전 관리를 켜 두어서 **모든 버전**까지). 비우지 않으면 다음 단계에서 버킷이 삭제되지 않음
+3. `cd terraform/main && terraform destroy`
+4. 상태 버킷 비우기(버전 관리를 켜 두어서 **모든 버전**까지 지워야 함)
+5. `cd terraform/bootstrap && terraform destroy`
+6. 온프레미스 DB 장비 정리(`onprem-db/README.md` 7절: serve 해제, 컨테이너·볼륨·`.env`·로컬 백업 삭제), Tailscale 기기 삭제와 tailnet 정리
+7. 콘솔에서 남은 자원 확인(Tag Editor `Project=cs-weekly`, Billing)
+
+## 10. 온프레미스 DB (Tailscale 연결)
+
+배포 DB는 RDS 대신 온프레미스 장비의 PostgreSQL 18입니다(앱 담당 동의, 앱 저장소 PR #5). 구축·백업·복원·이전·삭제 절차는 [`onprem-db/README.md`](../onprem-db/README.md).
+
+```
+backend Pod → 워커 노드(tag:k8s) ══ Tailscale(WireGuard) ══▶ DB 장비(tag:db) 100.107.246.47:5432
+                                                           └ tailscale serve → 127.0.0.1:5432 → Docker postgres:18
+```
+
+| 항목 | 값 |
+|---|---|
+| DB 장비 | 인프라 담당 맥북(`cs-weekly-db`) → 인계 때 보안 담당 Linux 노트북으로 이전 예정 |
+| 디스크 암호화 | macOS **FileVault 켜짐**(2026-12-07 확인). 이전할 장비도 디스크 암호화(LUKS 등) 필요 |
+| 방화벽 | macOS 방화벽 켜짐. DB 포트는 `127.0.0.1`에만 바인딩, tailnet은 `tailscale serve`로만 노출 |
+| 접근 정책 | [`tailscale/policy.hujson`](../tailscale/policy.hujson): `tag:k8s` → `tag:db` tcp 5432만, 저장할 때 자동 시험 |
+| 앱 연결 | `DATABASE_URL`·`MIGRATION_DATABASE_URL` 호스트 = DB 장비 tailnet 주소, `sslmode=disable`(VPN 구간 암호화) |
+| 백업 | `onprem-db/backup.sh`: `pg_dump -Fc` + `pg_dumpall --globals-only` → 장비 `~/cs-weekly-db-backups`(7일) + **S3 `cs-weekly-db-backup-<계정ID>`**(SSE-S3, 퍼블릭 차단, **30일 뒤 자동 삭제**) |
+| 교육 종료 뒤 삭제 | 장비: `onprem-db/README.md` 7절, S3: 9절 2번 |
+
+**Calico와 함께 쓰기 위한 설정 2가지** (`k8s/calico/README.md`): 노드 주소 자동 감지를 `NodeInternalIP`로(Tailscale 주소를 잡지 않게), Calico 패킷 표식을 `0xff000000`으로(Tailscale의 우회 표식 `0x80000`과 겹치지 않게).
+
+**Pod → DB 접속 시험 (2026-12-07)**
+
+워커마다 Pod를 하나씩 띄워(`postgres:18` 이미지, `nodeName` 지정) 소유자 계정으로 로그인했습니다. 비밀번호는 임시 Secret으로만 넘기고 시험 뒤 삭제했습니다.
+
+```bash
+kubectl create secret generic db-conn-test --from-literal=PGPASSWORD="<onprem-db/.env 의 CS_OWNER_PASSWORD>"
+kubectl run dbtest --rm -i --restart=Never --image=postgres:18 \
+  --overrides='{"spec":{"nodeName":"<노드>","containers":[{"name":"dbtest","image":"postgres:18",
+    "envFrom":[{"secretRef":{"name":"db-conn-test"}}],
+    "command":["sh","-c","pg_isready -h <DB tailnet 주소> -p 5432 -d cs_weekly; psql \"host=<DB tailnet 주소> port=5432 dbname=cs_weekly user=cs_owner sslmode=disable\" -Atc \"select current_user, current_database(), current_setting('server_version')\""]}]}}'
+kubectl delete secret db-conn-test
+```
+
+| 출발 | 결과 |
+|---|---|
+| worker-1(`ip-10-0-1-147`) Pod `192.168.55.74` | `accepting connections`, `cs_owner|cs_weekly|18.7` |
+| worker-2(`ip-10-0-1-141`) Pod `192.168.189.203` | `accepting connections`, `cs_owner|cs_weekly|18.7` |
+| 워커 노드 → DB (`nc -zv`) | 성공. Tailscale 경로 `direct`(학원 공유기 공인 IP 경유), 왕복 6~7ms |
+| DB 컨테이너 안 슈퍼유저 네트워크 접속 | `pg_hba.conf rejects connection` (의도대로 거부) |
+
+처음 시험에서는 노드는 성공하고 Pod만 시간 초과였습니다. 원인은 위 Calico 설정 2가지였고, 적용 뒤 노드 간 Pod 통신(서로 다른 워커의 Pod IP 직접 접속, Service DNS 조회)과 Pod → DB 접속을 다시 확인했습니다.

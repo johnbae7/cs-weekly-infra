@@ -1,0 +1,108 @@
+# 온프레미스 DB (PostgreSQL 18)
+
+앱 DB를 AWS(RDS) 대신 **온프레미스 장비**(지금은 인프라 담당 맥북, 인계 후 보안 담당 Linux 노트북)에 둡니다.
+클러스터 노드와는 **Tailscale**(WireGuard 기반 메시 VPN)로 연결합니다. 결정 이유는 `docs/adr/`(예정), 운영 요약은 `docs/operations.md` 10절.
+
+```
+backend Pod → 워커 노드(tag:k8s) ══ Tailscale ══▶ DB 장비(tag:db) 100.x:5432
+                                                  └ tailscale serve → 127.0.0.1:5432 → Docker(postgres:18)
+```
+
+| 항목 | 값 |
+|---|---|
+| 이미지 | `postgres:18` (2026-12-07 기준 18.7) |
+| DB / 인코딩 / 정렬 | `cs_weekly` / UTF-8 / PostgreSQL 내장 `C.UTF-8` (장비를 옮겨도 정렬 결과가 같음) |
+| 계정 | `postgres`(슈퍼유저, **컨테이너 안에서만**), `cs_owner`(소유자, CREATEROLE, 슈퍼유저 아님), `cs_app`(앱, 앱 저장소 `apply_roles`가 생성) |
+| 접속 허용 | `pg_hba.conf`: 네트워크로는 `cs_weekly`에 `cs_owner`·`cs_app`만 SCRAM 비밀번호, 나머지 거부 |
+| 노출 | 포트는 `127.0.0.1:5432`에만. tailnet에는 `tailscale serve`로만(같은 와이파이의 다른 기기에서는 안 보임) |
+| 접근 정책 | `tailscale/policy.hujson`: `tag:k8s` → `tag:db` 5432만 |
+| TLS | 쓰지 않음(`sslmode=disable`). Tailscale(WireGuard) 구간이 암호화됨. 앱 담당과 합의(PR #5), 최종 판단 보안 담당 |
+
+## 1. 처음 구축
+
+준비: Docker, Tailscale(관리 콘솔에서 이 장비에 `tag:db` 태그, 키 만료 끄기), 디스크 암호화(macOS FileVault / Linux LUKS), 방화벽 켜기.
+
+```bash
+cd onprem-db
+
+# 비밀번호 3개 생성 (값은 화면에 나오지 않음, 파일 권한 600)
+umask 077 && printf 'POSTGRES_PASSWORD=%s\nCS_OWNER_PASSWORD=%s\nCS_APP_PASSWORD=%s\n' \
+  "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env
+
+docker compose up -d
+docker compose ps                                   # (healthy)
+tailscale serve --bg --tcp 5432 tcp://127.0.0.1:5432
+tailscale serve status                              # tcp://<tailnet 주소>:5432 (tailnet only)
+```
+
+`init/01-cs-weekly.sh`는 **데이터 볼륨이 비어 있을 때 한 번만** 실행됩니다(cs_owner, cs_weekly, pg_hba.conf).
+
+## 2. 확인 (2026-12-07 결과)
+
+```bash
+# 설정
+docker exec cs-weekly-db psql -U postgres \
+  -c "SELECT rolname, rolsuper, rolcreaterole FROM pg_roles WHERE rolname LIKE 'cs_%';" \
+  -c "SELECT datname, pg_encoding_to_char(encoding), datlocprovider, datlocale FROM pg_database WHERE datname='cs_weekly';"
+
+# 슈퍼유저 네트워크 접속은 거부돼야 함 → "pg_hba.conf rejects connection"
+docker exec cs-weekly-db psql -h 127.0.0.1 -U postgres -d postgres -c "select 1"
+
+# 소유자 네트워크 접속은 돼야 함
+docker exec cs-weekly-db sh -c 'PGPASSWORD="$CS_OWNER_PASSWORD" psql -h 127.0.0.1 -U cs_owner -d cs_weekly -c "select current_user"'
+```
+
+클러스터에서 확인(워커마다 Pod 하나씩, 비밀번호는 임시 Secret): `docs/operations.md` 10절.
+
+## 3. 켜는 순서·끄는 순서
+
+- **켤 때**: DB 장비에서 Docker 실행 확인 → **Tailscale Connect** → 클러스터 인스턴스 시작
+- **끌 때**: 클러스터 중지 → (선택) Tailscale Disconnect. 컨테이너는 `restart: unless-stopped`라 그대로 둬도 됨
+- DB 장비가 꺼지거나 잠자기·덮개 닫힘이면 backend `/health/ready`가 실패해 Pod가 NotReady(화면 503). 장비가 돌아오면 자동 복구(앱 `pool_pre_ping`)
+- macOS는 덮개를 닫으면 무조건 잠자기(외부 모니터 없을 때). 작업 중에는 덮개를 열고 `caffeinate -i`. Linux는 `/etc/systemd/logind.conf`의 `HandleLidSwitch=ignore`로 덮개를 닫아도 계속 동작 가능
+
+## 4. 백업
+
+```bash
+aws login                       # 백업 버킷 업로드용 자격 증명
+bash onprem-db/backup.sh
+```
+
+| 위치 | 보관 | 보호 |
+|---|---|---|
+| 장비 `~/cs-weekly-db-backups/` | 7일(스크립트가 정리) | 파일 권한 600, 디스크 암호화 |
+| S3 `cs-weekly-db-backup-<계정ID>` (`terraform/main/backup.tf`) | **30일 뒤 자동 삭제**(이전 버전 7일) | SSE-S3 암호화, 퍼블릭 차단, 버전 관리 |
+
+- 되돌릴 수 없는 작업(`purge_pii` 첫 실행, 마이그레이션, 장비 이전) **전에는 반드시** 백업합니다.
+- `globals-*.sql`에는 계정 비밀번호 **해시**가 들어 있습니다. 메신저·공유 드라이브에 올리지 않습니다.
+
+## 5. 복원
+
+```bash
+# 새(빈) 컨테이너에 계정 → 데이터 순서로
+docker exec -i cs-weekly-db psql -U postgres -v ON_ERROR_STOP=0 < globals-<시각>.sql   # 이미 있는 계정은 오류(무시)
+docker exec -i cs-weekly-db pg_restore -U postgres -d cs_weekly --clean --if-exists --no-owner --role=cs_owner < cs_weekly-<시각>.dump
+```
+
+복원 뒤 앱 저장소에서 `python -m scripts.apply_roles`로 cs_app 권한을 다시 맞춥니다.
+
+## 6. 장비 이전 (인계)
+
+1. 공지 → backend를 0개로(`kubectl scale deploy backend --replicas=0`) — 덤프 중 새 쓰기 방지
+2. 기존 장비에서 `backup.sh`
+3. 새 장비: 1절 구축(**`.env`는 기존 값을 안전하게 옮겨 같은 비밀번호 사용** → Secret 변경 불필요) → S3에서 받은 파일로 5절 복원
+4. 새 장비에 Tailscale `tag:db`, 이름 `cs-weekly-db`(기존 장비 이름은 먼저 바꾸거나 기기 삭제)
+5. 검증: 테이블별 행 수, `alembic current`, `apply_roles`
+6. 클러스터 Secret의 DB 주소를 새 장비의 tailnet 주소로 바꾸고 backend를 다시 2개로
+7. 기존 장비는 며칠 롤백용으로 둔 뒤 7절로 정리
+
+## 7. 삭제 (교육 종료 뒤 또는 장비 이전 뒤)
+
+```bash
+tailscale serve --tcp 5432 off
+docker compose down -v                  # -v: 데이터 볼륨 cs-weekly-db-data 까지 삭제
+rm -f onprem-db/.env
+rm -rf ~/cs-weekly-db-backups
+```
+
+그다음 Tailscale 관리 콘솔에서 기기 삭제. S3 백업 버킷은 `terraform destroy` 정리 순서에 따릅니다(`docs/operations.md` 9절).
