@@ -24,6 +24,7 @@ AWS 서울 리전에 kubeadm 클러스터(컨트롤 플레인 1 + 워커 2)를 �
 | Kubernetes | v1.37 (kubeadm), containerd 2.x, Calico(VXLAN, Pod 대역 `192.168.0.0/16`) |
 | 네트워크 | VPC `10.0.0.0/16`, 퍼블릭 서브넷(NAT 없음), RDS용 DB 서브넷 2개, Ingress용 고정 IP(EIP). 외부에 열린 포트는 80 하나(443은 HTTPS 전환 때) |
 | 노드 접속 | SSM Session Manager (22·6443 포트 열지 않음, 키 페어 없음) |
+| DB | **온프레미스** PostgreSQL 18(DB 장비: 맥북 → 인계 때 Linux 노트북). 클러스터와는 Tailscale로 연결, 백업은 S3 |
 
 ## 폴더
 
@@ -34,6 +35,9 @@ AWS 서울 리전에 kubeadm 클러스터(컨트롤 플레인 1 + 워커 2)를 �
 | `scripts/node-prep.sh` | 노드 준비 스크립트(커널 설정 → containerd → kubeadm·kubelet·kubectl) |
 | `k8s/traefik/values.yaml` | Ingress Controller(Traefik) Helm values. worker-1(EIP)에 hostPort 80·443 |
 | `docs/operations.md` | 운영 문서(인계용): 켜기·끄기·접속, CSR 승인 기준, 실제 IP 확인 기록, 배포 방식, HTTPS 계획, 정리 순서 |
+| `k8s/calico/README.md` | Calico 설치와 기본값에서 바꾼 설정 3가지(VXLAN, 노드 주소 감지, 패킷 표식) |
+| `onprem-db/` | 온프레미스 DB(PostgreSQL 18, Docker): 구성·백업·복원·이전·삭제 |
+| `tailscale/policy.hujson` | Tailscale 접근 정책(클러스터 노드 → DB 5432만) |
 
 ## 사용법
 

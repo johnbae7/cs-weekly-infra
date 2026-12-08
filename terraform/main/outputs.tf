@@ -22,3 +22,8 @@ output "db_subnet_ids" {
   description = "RDS DB 서브넷 그룹에 넣을 서브넷 ID"
   value       = [for s in aws_subnet.db : s.id]
 }
+
+output "db_backup_bucket" {
+  description = "온프레미스 DB 백업 버킷 이름 (onprem-db/backup.sh 의 업로드 대상)"
+  value       = aws_s3_bucket.db_backup.bucket
+}

@@ -1,0 +1,34 @@
+// cs-weekly tailnet 접근 정책 (Tailscale 관리 콘솔 → Access controls → JSON editor 에 그대로 적용)
+// 클러스터 노드(tag:k8s) → 온프레미스 DB 장비(tag:db)의 5432만 허용. 그 밖의 통신은 모두 차단
+// 기본 정책(모두 허용 "All users and devices", Tailscale SSH)은 지움. 2026-12-07 적용
+{
+  // 태그를 붙일 수 있는 사람: tailnet 관리자
+  "tagOwners": {
+    "tag:k8s": ["autogroup:admin"],
+    "tag:db":  ["autogroup:admin"],
+  },
+
+  // 허용 규칙. 여기에 없는 통신은 모두 차단
+  "grants": [
+    {
+      "src": ["tag:k8s"],
+      "dst": ["tag:db"],
+      "ip":  ["tcp:5432"],
+    },
+  ],
+
+  // 저장할 때마다 자동 검사. 하나라도 어긋나면 저장되지 않음
+  "tests": [
+    {
+      // 노드 → DB: 5432는 허용, 다른 포트(SSH 22)는 차단
+      "src":    "tag:k8s",
+      "accept": ["tag:db:5432"],
+      "deny":   ["tag:db:22"],
+    },
+    {
+      // DB → 노드: 역방향은 차단
+      "src":  "tag:db",
+      "deny": ["tag:k8s:22", "tag:k8s:10250"],
+    },
+  ],
+}
