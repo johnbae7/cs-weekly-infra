@@ -1,0 +1,67 @@
+{{- if .Values.migration.enabled }}
+# 배포 전 마이그레이션: alembic upgrade head → apply_roles (contract.md 8절)
+# Helm 설치·업그레이드 전에 실행(Argo CD 에서는 PreSync). 실패하면 배포가 진행되지 않음
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migrate
+  labels:
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: db-migrate
+        {{- include "cs-weekly.labels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      securityContext:
+        {{- include "cs-weekly.podSecurity" . | nindent 8 }}
+        runAsUser: 10001
+      containers:
+        - name: migrate
+          {{- include "cs-weekly.adminContainer" . | nindent 10 }}
+          # 로컬이 아닌 DB 라 apply_roles 에 --allow-remote 를 명시. 비밀번호는 바꾸지 않음(--password-env 없음)
+          command: ["sh", "-c", "alembic upgrade head && alembic current && python -m scripts.apply_roles --allow-remote"]
+{{- end }}
+{{- if .Values.purgePii.enabled }}
+---
+# 개인정보 정리 (contract.md 4절 (가)). 되돌릴 수 없음 → 켜기 전에 백업, --apply 없이 건수 확인 먼저
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: purge-pii
+  labels:
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.purgePii.schedule | quote }}
+  timeZone: {{ .Values.purgePii.timeZone | quote }}
+  concurrencyPolicy: Forbid             # 이전 실행이 끝나지 않았으면 건너뜀
+  startingDeadlineSeconds: 3600         # 클러스터가 꺼져 있다 켜졌을 때 1시간 안이면 늦게라도 실행
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: purge-pii
+            {{- include "cs-weekly.labels" . | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          securityContext:
+            {{- include "cs-weekly.podSecurity" . | nindent 12 }}
+            runAsUser: 10001
+          containers:
+            - name: purge-pii
+              {{- include "cs-weekly.adminContainer" . | nindent 14 }}
+              command: ["python", "-m", "scripts.purge_pii", "--apply", "--allow-remote"]
+{{- end }}

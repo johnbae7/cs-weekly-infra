@@ -1,0 +1,78 @@
+# CS 위클리 배포 값 (운영 1개 환경)
+# 앱과 맞춘 값의 기준은 앱 저장소 docs/contract.md 입니다.
+# 비밀값은 이 파일에 넣지 않습니다. 미리 만든 Secret 2개를 이름으로 참조합니다(README 2절).
+
+image:
+  registry: ghcr.io/johnbae7
+  # 앱 저장소 main 커밋 SHA 태그. 배포·롤백은 이 값만 바꿉니다(Argo CD 이후에는 Actions가 바꿈)
+  tag: sha-f568bde
+  pullPolicy: IfNotPresent
+
+# 미리 만든 Secret 이름 (scripts/make-app-secrets.sh)
+secrets:
+  # 서버 Pod용: DATABASE_URL(cs_app), JWT_SECRET, SESSION_SECRET, LLM 키, SMTP_USER·SMTP_PASSWORD·MAIL_FROM
+  server: cs-weekly-server
+  # 마이그레이션 Job·운영 CronJob 전용: MIGRATION_DATABASE_URL(소유자 계정). 서버 Pod에는 넣지 않음
+  migration: cs-weekly-migration
+
+# 비밀값이 아닌 설정 → ConfigMap (contract.md 4절. 여기 없는 값은 앱 기본값)
+config:
+  APP_BASE_URL: "http://43.202.190.61"   # 포트 없이(`:80`을 붙이면 Origin 검사 403). 도메인이 생기면 https://<도메인>
+  API_DOCS_ENABLED: "false"              # 운영 필수값: /docs·/redoc·/openapi.json 끔
+  MAIL_PROVIDER: "smtp"                  # 운영 필수값
+  MAIL_AUTH_PROVIDER: ""                 # 배포는 비움(MAIL_PROVIDER 를 따름)
+  SHOW_PII_IN_RAW_ROWS: "false"          # 운영 필수값
+  PII_RETENTION_DAYS: "30"               # 팀장 결정 2026-12-07 (정리는 purge_pii CronJob)
+  LLM_PROVIDER_ORDER: "claude,gemini"
+  CLAUDE_MODEL: ""                       # TODO(Q-5): 앱 담당에게 모델 이름 확인. 비어 있으면 그 업체를 건너뜀
+  GEMINI_MODEL: ""                       # TODO(Q-5)
+  LLM_TIMEOUT: "60"
+  UPLOAD_MAX_BYTES: "5242880"            # 앱 5MB (Ingress는 10MB)
+  UPLOAD_MAX_ROWS: "5000"
+  GOOGLE_CLIENT_ID: ""                   # 도메인·https 전까지 비움(Google 로그인 꺼짐)
+  GOOGLE_ALLOWED_DOMAINS: ""
+
+backend:
+  replicas: 2
+  port: 8000
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 768Mi }            # pandas 로 엑셀을 읽는 순간 사용량 대비. 실제 측정 후 조정
+  # uvicorn 종료 대기 20초(contract.md 6절) + preStop 5초 < 30초
+  terminationGracePeriodSeconds: 30
+  preStopSleepSeconds: 5
+
+frontend:
+  replicas: 2
+  port: 8080
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+ingress:
+  className: traefik
+  # Ingress 업로드 최대 크기 10MB (contract.md 3절, 앱은 5MB)
+  maxBodyBytes: 10485760
+  # 로그인·인증 코드·가입·비밀번호 찾기 경로의 IP별 요청 제한(앱 제한과 이중). Traefik 한 개가 전체를 셈
+  authRateLimit:
+    average: 20      # period 동안 평균 허용 요청 수
+    period: 1m
+    burst: 10
+  authPaths:
+    - /api/auth/login          # /api/auth/login/verify(2단계 인증 코드)도 포함(접두사)
+    - /api/auth/signup
+    - /api/auth/password/forgot
+
+# 배포 전 마이그레이션 Job (Helm hook: 설치·업그레이드 전에 실행, Argo CD에서는 PreSync)
+# alembic upgrade head → apply_roles(새 테이블 권한). 둘 다 여러 번 실행해도 결과가 같음
+migration:
+  enabled: true
+
+# 개인정보 정리 CronJob (contract.md 4절 (가)). 첫 실행은 되돌릴 수 없으므로 백업·건수 확인 뒤 켬
+purgePii:
+  enabled: false
+  schedule: "0 10 * * 1-5"     # 평일 10시(한국 시간), 가동 시간 09~18시 안
+  timeZone: "Asia/Seoul"
+
+# 앱 Pod가 노드 메타데이터(IMDS, 169.254.169.254)로 노드 IAM 권한을 얻지 못하게 막음 (앱 PR #5 11-9)
+blockImds: true

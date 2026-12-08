@@ -1,0 +1,7 @@
+apiVersion: v2
+name: cs-weekly
+description: CS 위클리 앱(backend·frontend) 배포 — Ingress(Traefik), 마이그레이션 Job, IMDS 차단
+type: application
+version: 0.1.0
+# 기본 이미지 태그(values.yaml 의 image.tag)와 같은 앱 커밋
+appVersion: "sha-f568bde"

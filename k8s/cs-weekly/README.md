@@ -1,0 +1,80 @@
+# CS 위클리 앱 배포 (Helm 차트)
+
+backend·frontend를 클러스터에 배포하는 차트입니다. 앱과 맞춘 값은 앱 저장소 `docs/contract.md`가 기준입니다.
+12/16 전에 Argo CD로 옮기면 이 차트를 그대로 씁니다(`docs/operations.md` 6절).
+
+## 1. 무엇이 만들어지나
+
+| 리소스 | 내용 |
+|---|---|
+| ConfigMap `cs-weekly-config` | 비밀값이 아닌 설정(`values.yaml`의 `config`). 운영 필수값 `API_DOCS_ENABLED=false`, `MAIL_PROVIDER=smtp`, `SHOW_PII_IN_RAW_ROWS=false` 포함 |
+| Deployment `backend` ×2 | 포트 8000, 비루트(10001), 서로 다른 워커에 분산. 시작·생존 확인 `/health`, 준비 확인 `/health/ready`(DB 연결). 종료 대기 30초(preStop 5초 + uvicorn 20초) |
+| Deployment `frontend` ×2 | 포트 8080, 비루트(101) |
+| Service ×2 | ClusterIP. backend의 `/metrics`는 이 Service로 클러스터 안에서만 |
+| PodDisruptionBudget ×2 | 노드 점검(drain) 때 최소 1개 유지 |
+| Ingress `cs-weekly` | `/api` → backend, `/` → frontend. 업로드 최대 10MB(Traefik buffering) |
+| Ingress `cs-weekly-auth` | `/api/auth/login`(2단계 인증 코드 포함), `/signup`, `/password/forgot`에 **IP별 요청 제한**을 추가(분당 평균 20, 순간 10). 앱 제한과 이중 |
+| NetworkPolicy `block-imds` | 이 네임스페이스 Pod는 노드 메타데이터(169.254.169.254)에 접근 불가 → 노드 IAM 권한을 얻지 못함 |
+| Job `db-migrate` (Helm hook) | 설치·업그레이드 **전에** `alembic upgrade head` → `apply_roles`. 실패하면 배포 중단 |
+| CronJob `purge-pii` | 기본 꺼짐. 백업과 건수 확인 뒤 `purgePii.enabled=true` |
+
+비밀값은 차트에 없습니다. 미리 만든 Secret 2개를 이름으로 씁니다.
+
+| Secret | 키 | 쓰는 곳 |
+|---|---|---|
+| `cs-weekly-server` | `DATABASE_URL`(cs_app, `sslmode=require`), `JWT_SECRET`, `SESSION_SECRET`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | backend 서버 |
+| `cs-weekly-migration` | `MIGRATION_DATABASE_URL`(cs_owner, `sslmode=require`) | 마이그레이션 Job, purge-pii CronJob만 |
+
+## 2. 처음 배포
+
+준비: 클러스터 켜짐(DB 장비 Tailscale 먼저), SSM 터널, `aws login`, Parameter Store에 SMTP·LLM 값
+
+```bash
+export KUBECONFIG=~/.kube/cs-weekly.conf
+
+# 1) Secret 2개 (값은 출력되지 않음, 키 이름만 나옴)
+bash scripts/make-app-secrets.sh
+
+# 2) 클러스터 API로 미리 검사
+helm template cs-weekly k8s/cs-weekly -n cs-weekly | kubectl apply --dry-run=server -f -
+
+# 3) 설치 (마이그레이션 Job → 나머지 순서)
+helm upgrade --install cs-weekly k8s/cs-weekly -n cs-weekly --wait --timeout 5m
+kubectl -n cs-weekly get pods -o wide
+```
+
+## 3. 배포 뒤 확인
+
+```bash
+EIP=43.202.190.61
+# 화면: 200
+curl -s -o /dev/null -w "%{http_code}\n" http://$EIP/
+# API: 로그인 없이 부르면 401 → backend 까지 연결됨
+curl -s -o /dev/null -w "%{http_code}\n" http://$EIP/api/reports
+# /metrics·/docs·/health: 외부에서는 backend 로 가지 않고 frontend 화면(HTML)이 와야 함
+for p in metrics docs health; do echo "$p: $(curl -s http://$EIP/$p | head -c 40)"; done
+
+# 클러스터 안에서 backend 직접: /docs 는 404(API_DOCS_ENABLED=false), /metrics 는 지표가 나와야 함
+kubectl -n cs-weekly run curl --rm -i --restart=Never --image=curlimages/curl -- \
+  sh -c 'curl -s -o /dev/null -w "docs %{http_code}\n" http://backend:8000/docs; curl -s http://backend:8000/metrics | head -3'
+```
+
+그다음 로그인·가입을 해 보고 `security_events.ip`에 실제 접속 IP가 찍히는지 확인합니다(`docs/operations.md` 5절에 결과 추가).
+
+## 4. 새 버전 배포·롤백
+
+```bash
+# 배포: 태그만 바꿈 (앱 저장소 main 커밋 SHA)
+helm upgrade cs-weekly k8s/cs-weekly -n cs-weekly --set image.tag=sha-<새 커밋> --wait
+
+# 롤백
+helm rollback cs-weekly -n cs-weekly
+```
+
+- 새 마이그레이션(예: 0010)이 있으면 배포 전에 `onprem-db/backup.sh`로 백업합니다. 마이그레이션은 `db-migrate` Job이 배포 전에 적용합니다.
+- 마이그레이션은 되돌리지 않습니다(`helm rollback`은 앱만 되돌림). 되돌려야 하면 백업에서 복원합니다.
+
+## 5. 정할 것
+
+- `CLAUDE_MODEL`, `GEMINI_MODEL`(Q-5): 앱 담당에게 확인. 비어 있으면 그 업체를 건너뛰어 보고서 생성이 실패합니다.
+- 요청 제한 값(분당 20)은 시연 중 막히지 않는지 보고 조정합니다.

@@ -1,0 +1,20 @@
+{{- if .Values.blockImds }}
+# 이 네임스페이스의 Pod 는 노드 메타데이터(IMDS)에 갈 수 없음
+# 노드 IAM 역할 권한(지금은 SSM 만)을 앱 Pod 가 IMDS 로 얻지 못하게 막음. 노드 역할에 권한을 더하기 전에 둔다(앱 PR #5 11-9)
+# 나머지 나가는 통신(DB·LLM·SMTP·클러스터 안)은 그대로 허용. 들어오는 통신은 제한하지 않음
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: block-imds
+  labels:
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32
+{{- end }}

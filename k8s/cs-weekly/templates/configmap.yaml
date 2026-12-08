@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cs-weekly-config
+  labels:
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+  annotations:
+    # 마이그레이션 Job(pre-install hook)보다 먼저 있어야 해서 hook 으로 먼저 만들고, 지우지 않고 유지
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+data:
+  {{- range $k, $v := .Values.config }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
