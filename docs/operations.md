@@ -116,7 +116,7 @@ kubectl certificate approve <CSR 이름>
 3. 컨트롤 플레인에서 join 명령 만들기: `sudo kubeadm token create --print-join-command` (토큰은 24시간 유효, 저장소·메신저에 남기지 않음)
 4. 새 노드에서 `sudo` + 3번 명령
 5. 새 노드의 kubelet 설정에 `serverTLSBootstrap: true`가 들어갔는지 확인(`kubelet-config` ConfigMap에 넣어 두어 join 때 자동으로 들어감) → 3절 기준으로 CSR 승인
-6. 워커라면 Tailscale 가입: Tailscale 관리 콘솔에서 인증 키 생성(Reusable, **Ephemeral 끔**, Tags `tag:k8s`, 짧은 만료) → 노드에서 `curl -fsSL https://tailscale.com/install.sh | sh` → `read -rs TS_KEY` 로 키 입력(명령 기록에 남지 않게) → `sudo tailscale up --auth-key="$TS_KEY" --hostname=cs-weekly-worker-N --accept-dns=false` → `unset TS_KEY` → 등록 뒤 키 Revoke. `--accept-dns=false`는 노드 DNS 설정(CoreDNS의 상위 DNS)을 바꾸지 않기 위함
+6. 워커라면 Tailscale 가입: Tailscale 관리 콘솔에서 인증 키 생성(**Reusable 끔**(1회용), **Ephemeral 끔**, Tags `tag:k8s`, 짧은 만료) → 노드에서 `curl -fsSL https://tailscale.com/install.sh | sh` → `read -rs TS_KEY` 로 키 입력(명령 기록에 남지 않게) → `sudo tailscale up --auth-key="$TS_KEY" --hostname=cs-weekly-worker-N --accept-dns=false` → `unset TS_KEY` → 등록 뒤 키 Revoke. `--accept-dns=false`는 노드 DNS 설정(CoreDNS의 상위 DNS)을 바꾸지 않기 위함
 7. `kubectl get nodes`에서 Ready, `calico-node`가 그 노드에 Running인지, **Calico 노드 주소가 10.0.1.x인지**(100.x면 `k8s/calico/README.md` 설정 ② 확인)
 
 ## 5. 실제 접속 IP 전달 확인 (보안 검증 증거)
