@@ -63,6 +63,17 @@ kubectl -n cs-weekly run curl --rm -i --restart=Never --image=curlimages/curl --
 
 ## 4. 새 버전 배포·롤백
 
+**배포 전 확인: 진행 중인 보고서가 없을 때 배포합니다.** 보고서 생성과 메일 발송(게시·재전달)은 backend Pod 안의 백그라운드 작업이라, 롤링 업데이트로 Pod가 내려가면 끊깁니다.
+
+```bash
+# DB 장비에서 (컨테이너 안 로컬 접속)
+docker exec cs-weekly-db psql -U cs_owner -d cs_weekly -c \
+  "SELECT status, count(*) FROM reports WHERE status IN ('GENERATING','APPROVED','AUTO_APPROVED') GROUP BY status;"
+```
+
+- 결과가 0행이면 배포합니다. 행이 있으면 끝날 때까지 기다립니다(생성은 최대 180초, 발송은 수신자 수에 비례).
+- 그래도 끊겼다면: 끊긴 순간 보내던 수신자는 '보내는 중'으로 남고, `REDELIVER_STALE_MINUTES`(기본 10분)가 지나면 팀장이 재전달(API-10)로 남은 수신자에게 이어서 보낼 수 있습니다. 이미 보낸 수신자는 건너뜁니다.
+
 ```bash
 # 배포: 태그만 바꿈 (앱 저장소 main 커밋 SHA)
 helm upgrade cs-weekly k8s/cs-weekly -n cs-weekly --set image.tag=sha-<새 커밋> --wait

@@ -5,7 +5,7 @@
 image:
   registry: ghcr.io/johnbae7
   # 앱 저장소 main 커밋 SHA 태그. 배포·롤백은 이 값만 바꿉니다(Argo CD 이후에는 Actions가 바꿈)
-  tag: sha-f568bde
+  tag: sha-517b2a3
   pullPolicy: IfNotPresent
 
 # 미리 만든 Secret 이름 (scripts/make-app-secrets.sh)
