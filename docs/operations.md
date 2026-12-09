@@ -241,6 +241,20 @@ backend Pod → 워커 노드(tag:k8s) ══ Tailscale(WireGuard) ══▶ DB 
 | 백업 | `onprem-db/backup.sh`: `pg_dump -Fc` + `pg_dumpall --globals-only` → 장비 `~/cs-weekly-db-backups`(7일) + **S3 `cs-weekly-db-backup-<계정ID>`**(SSE-S3, 퍼블릭 차단, **30일 뒤 자동 삭제**) |
 | 교육 종료 뒤 삭제 | 장비: `onprem-db/README.md` 7절, S3: 9절 2번 |
 
+**개인정보 보관 기간과 백업**
+
+`purge_pii`(보관 기간 `PII_RETENTION_DAYS`=30일이 지난 업로드 행의 개인정보를 가림)는 **운영 DB만** 바꿉니다. 그 전에 만든 백업에는 가리기 전 원문이 남습니다.
+
+| 위치 | 원문이 남는 기간 | 근거 |
+|---|---|---|
+| 운영 DB | 업로드 후 30일(다음 `purge-pii` 실행 때 가림) | `PII_RETENTION_DAYS`, CronJob 평일 10시. 클러스터가 꺼져 있으면 다음 가동일로 밀림 |
+| 백업: DB 장비 | 백업 후 7일 | `backup.sh` `KEEP_DAYS` |
+| 백업: S3 | 백업 후 약 37일 | 30일 뒤 만료(삭제 표시) → 버전 관리 때문에 이전 버전으로 7일 더 보관 후 삭제. 수명 주기 처리는 하루 정도 늦을 수 있음 |
+
+- 따라서 한 행의 원문은 **업로드 후 최대 약 67일**(가리기 직전 백업 30일 + S3 보관 약 37일)까지 백업에 남을 수 있습니다.
+- **백업에서 복원하면 가렸던 원문이 되살아납니다.** 복원 뒤에는 서비스를 열기 전에 `purge_pii`를 먼저 실행합니다(대상 건수 확인: `--apply` 없이 실행).
+- 보관 기간을 줄여야 하면 S3 수명 주기(`terraform/main/backup.tf`)의 만료일과 이전 버전 보관일을 함께 줄입니다.
+
 **Calico와 함께 쓰기 위한 설정 2가지** (`k8s/calico/README.md`): 노드 주소 자동 감지를 `NodeInternalIP`로(Tailscale 주소를 잡지 않게), Calico 패킷 표식을 `0xff000000`으로(Tailscale의 우회 표식 `0x80000`과 겹치지 않게).
 
 **Pod → DB 접속 시험 (2026-12-07)**
