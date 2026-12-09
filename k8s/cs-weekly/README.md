@@ -36,7 +36,7 @@ export KUBECONFIG=~/.kube/cs-weekly.conf
 bash scripts/make-app-secrets.sh
 
 # 2) 클러스터 API로 미리 검사
-helm template cs-weekly k8s/cs-weekly -n cs-weekly | kubectl apply --dry-run=server -f -
+helm template cs-weekly k8s/cs-weekly -n cs-weekly | kubectl apply -n cs-weekly --dry-run=server -f -
 
 # 3) 설치 (마이그레이션 Job → 나머지 순서)
 helm upgrade --install cs-weekly k8s/cs-weekly -n cs-weekly --wait --timeout 5m
