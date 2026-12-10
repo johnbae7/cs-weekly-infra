@@ -17,7 +17,7 @@ secrets:
 
 # 비밀값이 아닌 설정 → ConfigMap (contract.md 4절. 여기 없는 값은 앱 기본값)
 config:
-  APP_BASE_URL: "http://43.202.190.61"   # 포트 없이(`:80`을 붙이면 Origin 검사 403). 도메인이 생기면 https://<도메인>
+  APP_BASE_URL: "http://cs.1pk.kr"       # 포트·끝 / 없이(`:80`을 붙이면 Origin 검사 403). 접속 주소와 같아야 함. HTTPS 전환 때 https://cs.1pk.kr
   API_DOCS_ENABLED: "false"              # 운영 필수값: /docs·/redoc·/openapi.json 끔
   MAIL_PROVIDER: "smtp"                  # 운영 필수값
   MAIL_AUTH_PROVIDER: "smtp"             # 팀장 2단계 인증 코드·비밀번호 재설정 메일. console 이면 코드가 로그에만 남아 로그인 불가(앱 담당 요청 12/8)
