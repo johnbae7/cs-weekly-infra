@@ -1,0 +1,106 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  labels:
+    app.kubernetes.io/name: backend
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.backend.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: backend
+  # 새 Pod가 Ready가 된 뒤 옛 Pod를 하나씩 종료 (contract.md 9절)
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: backend
+        {{- include "cs-weekly.labels" . | nindent 8 }}
+      annotations:
+        # ConfigMap 값이 바뀌면 Pod를 새로 띄워 반영
+        checksum/config: {{ toJson .Values.config | sha256sum }}
+    spec:
+      securityContext:
+        {{- include "cs-weekly.podSecurity" . | nindent 8 }}
+        runAsUser: 10001
+        runAsGroup: 10001
+      terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds }}
+      # Pod 2개를 서로 다른 워커에 (노드 하나가 멈춰도 하나는 남게)
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: backend
+      containers:
+        - name: backend
+          image: "{{ .Values.image.registry }}/cs-weekly-backend:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.backend.port }}
+          envFrom:
+            - configMapRef:
+                name: cs-weekly-config
+            - secretRef:
+                name: {{ .Values.secrets.server }}
+          # 시작 확인: 프로세스가 뜰 때까지 기다림
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          # 살아 있는지: 프로세스만 확인. DB가 끊겨도 재시작하지 않음(재시작해도 DB는 돌아오지 않음)
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # 요청 받을 준비: DB 연결까지 확인. DB 장비가 꺼지면 NotReady → 트래픽 제외(화면 503)
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          lifecycle:
+            # 종료 직전 잠시 대기: Service·Ingress 에서 빠지는 동안 새 요청이 들어오지 않게
+            preStop:
+              exec:
+                command: ["sleep", "{{ .Values.backend.preStopSleepSeconds }}"]
+          resources:
+            {{- toYaml .Values.backend.resources | nindent 12 }}
+          securityContext:
+            {{- include "cs-weekly.containerSecurity" . | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  labels:
+    app.kubernetes.io/name: backend
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: backend
+  ports:
+    # /metrics 도 이 포트. 외부(Ingress)에는 /api 만 연결하고, Prometheus 는 클러스터 안에서 이 Service 로 수집
+    - name: http
+      port: {{ .Values.backend.port }}
+      targetPort: http
+---
+# 노드 점검(drain) 때 backend 가 동시에 모두 내려가지 않게
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: backend
+  labels:
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: backend

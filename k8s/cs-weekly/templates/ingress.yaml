@@ -1,0 +1,71 @@
+{{- $ns := .Release.Namespace -}}
+# Traefik 미들웨어: 업로드 최대 크기(10MB), 인증 경로 IP별 요청 제한
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: body-limit
+  labels:
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+spec:
+  buffering:
+    maxRequestBodyBytes: {{ .Values.ingress.maxBodyBytes | int64 }}   # 넘으면 413
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: auth-ratelimit
+  labels:
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+spec:
+  rateLimit:
+    average: {{ .Values.ingress.authRateLimit.average }}
+    period: {{ .Values.ingress.authRateLimit.period }}
+    burst: {{ .Values.ingress.authRateLimit.burst }}
+    # 기준 IP: Traefik 이 직접 받은 접속 주소(hostPort, SNAT 없음). 클라이언트가 보낸 X-Forwarded-For 는 쓰지 않음
+---
+# 화면과 API: 한 호스트에서 경로로 나눔 (contract.md 3절 같은 도메인 조건)
+# /api → backend, 나머지 → frontend. backend 의 /health·/metrics·/docs 는 외부에서 backend 로 가지 않음
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cs-weekly
+  labels:
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+    traefik.ingress.kubernetes.io/router.middlewares: {{ $ns }}-body-limit@kubernetescrd
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    - http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service: { name: backend, port: { name: http } }
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: frontend, port: { name: http } }
+---
+# 인증 경로만 요청 제한을 더함. Traefik 은 규칙이 긴(구체적인) 라우터를 먼저 적용
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cs-weekly-auth
+  labels:
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+    traefik.ingress.kubernetes.io/router.middlewares: {{ $ns }}-body-limit@kubernetescrd,{{ $ns }}-auth-ratelimit@kubernetescrd
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    - http:
+        paths:
+          {{- range .Values.ingress.authPaths }}
+          - path: {{ . }}
+            pathType: Prefix
+            backend:
+              service: { name: backend, port: { name: http } }
+          {{- end }}

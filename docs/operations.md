@@ -45,6 +45,10 @@ aws ec2 stop-instances --instance-ids <worker-1 ID> <worker-2 ID> <control-plane
 
 **켜는 순서 (온프레미스 DB를 쓰므로)**: DB 장비에서 Docker 실행 확인 → **Tailscale Connect** → 인스턴스 시작. DB 장비가 tailnet에 없으면 backend가 NotReady(화면 503)가 됩니다(10절).
 
+**켠 직후 2~3분은 기다립니다.** 노드의 컨테이너가 모두 다시 시작되면서 `calico-node`가 잠시 `Unknown`·`0/1`로 보이다가 스스로 Ready가 됩니다(2026-12-10 확인, 약 2분). 그 전에 배포·점검을 시작하지 않습니다. 몇 분이 지나도 Ready가 안 되면 `kubectl get pods -n calico-system -o wide`에서 calico-node의 IP가 VPC 사설 IP(`10.0.1.x`)인지 봅니다(Tailscale 주소 `100.x`면 노드 주소 감지 문제, 10절).
+
+**SSM 터널은 20분 동안 쓰지 않으면 끊깁니다**(유휴 세션 타임아웃 기본값). `127.0.0.1:6443 ... refused`가 나오면 터널을 다시 엽니다. 앱 접속에는 영향이 없습니다.
+
 **노드 셸 접속**
 
 ```bash
@@ -147,7 +151,21 @@ kubectl delete ingress,service,deployment whoami          # 시험 뒤 삭제
 | 노트북에서 그냥 요청 | `58.235.x.x` (노트북 공인 IP와 같음) | `58.235.x.x` | 실제 접속 IP 전달됨, SNAT 없음 |
 | 가짜 헤더 `X-Forwarded-For: 1.2.3.4`를 넣은 요청 | `58.235.x.x` (`1.2.3.4` 없음) | `58.235.x.x` | Traefik이 신뢰하지 않는 출처의 헤더를 버리고 자기가 본 주소로 새로 씀 |
 
-**앱 배포 뒤 추가할 확인**: 로그인 실패·성공 뒤 `security_events.ip`에 실제 접속 IP가 남는지, 가짜 헤더를 넣고 로그인했을 때도 실제 IP가 남는지. 결과는 이 절에 추가합니다(1차 배포 점검 항목, 앱 쪽 확인과 함께).
+**앱 배포 뒤 확인 (2026-12-10, 1차 배포)**
+
+```bash
+# DB 장비에서
+docker exec cs-weekly-db psql -U cs_owner -d cs_weekly -c \
+  "SELECT action, result, reason, ip, created_at FROM security_events ORDER BY id DESC LIMIT 15;"
+```
+
+| 확인 | 결과 | 판단 |
+|---|---|---|
+| 팀원 로그인·2단계 인증(`login`, `mfa_challenge`, `mfa_verify`) | `ip` = `58.235.x.x` (접속한 곳의 공인 IP) | 앱까지 실제 접속 IP가 전달됨 |
+| 운영자 DB 직접 수정 기록(`admin_sql`) | `ip` 비어 있음 | 앱을 거치지 않은 기록이라 정상 |
+
+- 같은 장소(같은 공유기)에서 접속한 사람은 모두 같은 IP로 남습니다. IP별 요청 제한(Traefik 분당 평균 20·순간 10, 앱 제한)을 함께 쓰므로 **시연장에서 여러 명이 동시에 로그인하면 429가 날 수 있습니다.** 시연 전에 확인하고 필요하면 `values.yaml`의 제한 값을 올립니다.
+- 남은 확인: 가짜 `X-Forwarded-For`를 넣고 로그인했을 때도 실제 IP가 남는지.
 
 ## 6. 배포 방식
 
@@ -190,7 +208,7 @@ kubectl delete ingress,service,deployment whoami          # 시험 뒤 삭제
 **되돌리는 절차** (인증서 발급 실패, https 접속 장애 때)
 
 1. Ingress에서 TLS 설정과 http → https 리디렉션을 뺌
-2. 앱 `APP_BASE_URL=http://<고정 IP>`(포트 없이)로 되돌리고 backend 재시작
+2. 앱 `APP_BASE_URL=http://<도메인>`(포트·끝 `/` 없이)으로 되돌리고 backend 재시작. **접속 주소와 글자까지 같아야** 새로고침 때 로그인이 유지됩니다(다르면 `/api/auth/session`의 Origin 검사에서 403, `security_events`에 `bad_origin`)
 3. `GOOGLE_*`를 비움(Google 로그인은 도메인·https 필요)
 4. 쿠키 `Secure` 속성이 바뀌므로 사용자는 다시 로그인
 5. 443 규칙은 원인을 고칠 때까지 두거나 다시 닫음
