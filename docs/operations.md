@@ -116,7 +116,7 @@ kubectl certificate approve <CSR 이름>
 3. 컨트롤 플레인에서 join 명령 만들기: `sudo kubeadm token create --print-join-command` (토큰은 24시간 유효, 저장소·메신저에 남기지 않음)
 4. 새 노드에서 `sudo` + 3번 명령
 5. 새 노드의 kubelet 설정에 `serverTLSBootstrap: true`가 들어갔는지 확인(`kubelet-config` ConfigMap에 넣어 두어 join 때 자동으로 들어감) → 3절 기준으로 CSR 승인
-6. 워커라면 Tailscale 가입: Tailscale 관리 콘솔에서 인증 키 생성(Reusable, **Ephemeral 끔**, Tags `tag:k8s`, 짧은 만료) → 노드에서 `curl -fsSL https://tailscale.com/install.sh | sh` → `read -rs TS_KEY` 로 키 입력(명령 기록에 남지 않게) → `sudo tailscale up --auth-key="$TS_KEY" --hostname=cs-weekly-worker-N --accept-dns=false` → `unset TS_KEY` → 등록 뒤 키 Revoke. `--accept-dns=false`는 노드 DNS 설정(CoreDNS의 상위 DNS)을 바꾸지 않기 위함
+6. 워커라면 Tailscale 가입: Tailscale 관리 콘솔에서 인증 키 생성(**Reusable 끔**(1회용), **Ephemeral 끔**, Tags `tag:k8s`, 짧은 만료) → 노드에서 `curl -fsSL https://tailscale.com/install.sh | sh` → `read -rs TS_KEY` 로 키 입력(명령 기록에 남지 않게) → `sudo tailscale up --auth-key="$TS_KEY" --hostname=cs-weekly-worker-N --accept-dns=false` → `unset TS_KEY` → 등록 뒤 키 Revoke. `--accept-dns=false`는 노드 DNS 설정(CoreDNS의 상위 DNS)을 바꾸지 않기 위함
 7. `kubectl get nodes`에서 Ready, `calico-node`가 그 노드에 Running인지, **Calico 노드 주소가 10.0.1.x인지**(100.x면 `k8s/calico/README.md` 설정 ② 확인)
 
 ## 5. 실제 접속 IP 전달 확인 (보안 검증 증거)
@@ -240,6 +240,20 @@ backend Pod → 워커 노드(tag:k8s) ══ Tailscale(WireGuard) ══▶ DB 
 | DB TLS (2026-12-08) | PostgreSQL `ssl=on`(자체 서명, TLS 1.2 이상), `pg_hba.conf`는 `hostssl`만 허용 → **평문 접속 거부**. Tailscale 구간 암호화에 더해 DB 연결 자체도 암호화(보안 담당 의견). `tailscale serve --tcp`는 TCP를 그대로 넘기므로 Pod ↔ PostgreSQL 끝까지 TLS. `require`는 인증서를 검증하지 않음 → `verify-full`은 4주차 검토 |
 | 백업 | `onprem-db/backup.sh`: `pg_dump -Fc` + `pg_dumpall --globals-only` → 장비 `~/cs-weekly-db-backups`(7일) + **S3 `cs-weekly-db-backup-<계정ID>`**(SSE-S3, 퍼블릭 차단, **30일 뒤 자동 삭제**) |
 | 교육 종료 뒤 삭제 | 장비: `onprem-db/README.md` 7절, S3: 9절 2번 |
+
+**개인정보 보관 기간과 백업**
+
+`purge_pii`(보관 기간 `PII_RETENTION_DAYS`=30일이 지난 업로드 행의 개인정보를 가림)는 **운영 DB만** 바꿉니다. 그 전에 만든 백업에는 가리기 전 원문이 남습니다.
+
+| 위치 | 원문이 남는 기간 | 근거 |
+|---|---|---|
+| 운영 DB | 업로드 후 30일(다음 `purge-pii` 실행 때 가림) | `PII_RETENTION_DAYS`, CronJob 평일 10시. 클러스터가 꺼져 있으면 다음 가동일로 밀림 |
+| 백업: DB 장비 | 백업 후 7일 | `backup.sh` `KEEP_DAYS` |
+| 백업: S3 | 백업 후 약 37일 | 30일 뒤 만료(삭제 표시) → 버전 관리 때문에 이전 버전으로 7일 더 보관 후 삭제. 수명 주기 처리는 하루 정도 늦을 수 있음 |
+
+- 따라서 한 행의 원문은 **업로드 후 최대 약 67일**(가리기 직전 백업 30일 + S3 보관 약 37일)까지 백업에 남을 수 있습니다.
+- **백업에서 복원하면 가렸던 원문이 되살아납니다.** 복원 뒤에는 서비스를 열기 전에 `purge_pii`를 먼저 실행합니다(대상 건수 확인: `--apply` 없이 실행).
+- 보관 기간을 줄여야 하면 S3 수명 주기(`terraform/main/backup.tf`)의 만료일과 이전 버전 보관일을 함께 줄입니다.
 
 **Calico와 함께 쓰기 위한 설정 2가지** (`k8s/calico/README.md`): 노드 주소 자동 감지를 `NodeInternalIP`로(Tailscale 주소를 잡지 않게), Calico 패킷 표식을 `0xff000000`으로(Tailscale의 우회 표식 `0x80000`과 겹치지 않게).
 

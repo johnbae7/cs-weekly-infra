@@ -34,6 +34,7 @@ AWS 서울 리전에 kubeadm 클러스터(컨트롤 플레인 1 + 워커 2)를 �
 | `terraform/main/` | VPC, 서브넷, 보안 그룹, IAM 역할, EC2, EIP |
 | `scripts/node-prep.sh` | 노드 준비 스크립트(커널 설정 → containerd → kubeadm·kubelet·kubectl) |
 | `k8s/traefik/values.yaml` | Ingress Controller(Traefik) Helm values. worker-1(EIP)에 hostPort 80·443 |
+| `docs/adr/` | 아키텍처 결정 기록(온프레미스 DB, Tailscale 등) |
 | `docs/operations.md` | 운영 문서(인계용): 켜기·끄기·접속, CSR 승인 기준, 실제 IP 확인 기록, 배포 방식, HTTPS 계획, 정리 순서 |
 | `k8s/calico/README.md` | Calico 설치와 기본값에서 바꾼 설정 3가지(VXLAN, 노드 주소 감지, 패킷 표식) |
 | `onprem-db/` | 온프레미스 DB(PostgreSQL 18, Docker): 구성·백업·복원·이전·삭제 |

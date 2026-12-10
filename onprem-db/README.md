@@ -1,7 +1,7 @@
 # 온프레미스 DB (PostgreSQL 18)
 
 앱 DB를 AWS(RDS) 대신 **온프레미스 장비**(지금은 인프라 담당 맥북, 인계 후 보안 담당 Linux 노트북)에 둡니다.
-클러스터 노드와는 **Tailscale**(WireGuard 기반 메시 VPN)로 연결합니다. 결정 이유는 `docs/adr/`(예정), 운영 요약은 `docs/operations.md` 10절.
+클러스터 노드와는 **Tailscale**(WireGuard 기반 메시 VPN)로 연결합니다. 결정 이유는 [ADR 0001](../docs/adr/0001-onprem-db.md)·[0002](../docs/adr/0002-tailscale.md), 운영 요약은 `docs/operations.md` 10절.
 
 ```
 backend Pod → 워커 노드(tag:k8s) ══ Tailscale ══▶ DB 장비(tag:db) 100.x:5432
