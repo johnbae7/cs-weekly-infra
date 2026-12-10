@@ -12,7 +12,9 @@ backend·frontend를 클러스터에 배포하는 차트입니다. 앱과 맞춘
 | Deployment `frontend` ×2 | 포트 8080, 비루트(101) |
 | Service ×2 | ClusterIP. backend의 `/metrics`는 이 Service로 클러스터 안에서만 |
 | PodDisruptionBudget ×2 | 노드 점검(drain) 때 최소 1개 유지 |
-| Ingress `cs-weekly` | `/api` → backend, `/` → frontend. 업로드 최대 10MB(Traefik buffering) |
+| Ingress `cs-weekly` | `/api` → backend, `/` → frontend. 업로드 최대 10MB(Traefik buffering). 호스트 `cs.1pk.kr`만 받음(IP 접속은 404). `tls.redirect`가 켜지면 80에서는 https로 이동만 함 |
+| Ingress `cs-weekly-tls`, `cs-weekly-auth-tls` | 443(websecure). 같은 경로를 인증서 Secret `cs-weekly-tls`로 TLS 종료. HSTS 헤더(`tls.hstsMaxAge`) |
+| Certificate `cs-weekly` | cert-manager가 Let's Encrypt(HTTP-01)에서 `cs.1pk.kr` 인증서를 받아 Secret `cs-weekly-tls`에 저장·자동 갱신(`k8s/cert-manager/README.md`) |
 | Ingress `cs-weekly-auth` | `/api/auth/login`(2단계 인증 코드 포함), `/signup`, `/password/forgot`에 **IP별 요청 제한**을 추가(분당 평균 20, 순간 10). 앱 제한과 이중 |
 | NetworkPolicy `block-imds` | 이 네임스페이스 Pod는 노드 메타데이터(169.254.169.254)에 접근 불가 → 노드 IAM 권한을 얻지 못함 |
 | Job `db-migrate` (Helm hook) | 설치·업그레이드 **전에** `alembic upgrade head` → `apply_roles`. 실패하면 배포 중단 |
@@ -46,13 +48,17 @@ kubectl -n cs-weekly get pods -o wide
 ## 3. 배포 뒤 확인
 
 ```bash
-EIP=43.202.190.61
-# 화면: 200
-curl -s -o /dev/null -w "%{http_code}\n" http://$EIP/
+URL=https://cs.1pk.kr
+# http 는 https 로 이동: 302 -> https://cs.1pk.kr/
+curl -s -o /dev/null -w "%{http_code} -> %{redirect_url}\n" http://cs.1pk.kr/
+# 화면: 200 (-k 없이 200 이면 신뢰되는 인증서)
+curl -s -o /dev/null -w "%{http_code}\n" $URL/
 # API: 로그인 없이 부르면 401 → backend 까지 연결됨
-curl -s -o /dev/null -w "%{http_code}\n" http://$EIP/api/reports
+curl -s -o /dev/null -w "%{http_code}\n" $URL/api/reports
+# HSTS 헤더
+curl -sI $URL/ | grep -i strict-transport
 # /metrics·/docs·/health: 외부에서는 backend 로 가지 않고 frontend 화면(HTML)이 와야 함
-for p in metrics docs health; do echo "$p: $(curl -s http://$EIP/$p | head -c 40)"; done
+for p in metrics docs health; do echo "$p: $(curl -s $URL/$p | head -c 40)"; done
 
 # 클러스터 안에서 backend 직접: /docs 는 404(API_DOCS_ENABLED=false), /metrics 는 지표가 나와야 함
 kubectl -n cs-weekly run curl --rm -i --restart=Never --image=curlimages/curl -- \
