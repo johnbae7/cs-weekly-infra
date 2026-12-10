@@ -1,0 +1,17 @@
+{{- if .Values.ingress.tls.issuer }}
+# cs.1pk.kr 인증서 요청 → cert-manager 가 발급해 Secret(type kubernetes.io/tls)에 저장, 만료 30일 전 자동 갱신
+# issuer 를 letsencrypt-staging → letsencrypt-prod 로 바꾸면 다시 발급함
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: cs-weekly
+  labels:
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+spec:
+  secretName: {{ .Values.ingress.tls.secretName }}
+  dnsNames:
+    - {{ .Values.ingress.host | quote }}
+  issuerRef:
+    kind: ClusterIssuer
+    name: {{ .Values.ingress.tls.issuer }}
+{{- end }}

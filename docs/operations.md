@@ -187,9 +187,12 @@ docker exec cs-weekly-db psql -U cs_owner -d cs_weekly -c \
 
 | 단계 | 시한 |
 |---|---|
-| 도메인 결정(팀원 보유 도메인 사용 여부, 하위 도메인 위임 가능 여부) | 12/8(월) |
-| cert-manager + Let's Encrypt, Traefik TLS, 보안 그룹 443 열기 | 12/10(수) |
+| 도메인 결정(팀원 보유 도메인 사용 여부, 하위 도메인 위임 가능 여부) | 12/8(월) → `cs.1pk.kr` |
+| cert-manager + Let's Encrypt, Traefik TLS, 보안 그룹 443 열기 | 12/10(수) → **완료** |
 | 12/11 중간 발표는 https로 | 12/11(목) |
+
+**적용 결과 (2026-12-10)**: cert-manager v1.21.3(`k8s/cert-manager/`), Let's Encrypt 스테이징으로 발급 시험 → 운영 인증서(90일, 자동 갱신), 보안 그룹 443, `APP_BASE_URL=https://cs.1pk.kr`, http → https 302 이동, HSTS `max-age=300`. `GOOGLE_*`는 아직 비워 둠(Google 로그인을 켤지는 앱 담당 확인 후).
+차트 값은 `k8s/cs-weekly/values.yaml`의 `ingress.tls`(issuer → enabled → redirect·hstsMaxAge 순서로 켬).
 
 **원칙**: https 전에는 실제 데이터를 넣지 않습니다(지금은 가상 데이터). http 기간에는 테스트 계정만 쓰고 다른 곳에서 쓰는 비밀번호를 쓰지 않습니다.
 
@@ -207,7 +210,7 @@ docker exec cs-weekly-db psql -U cs_owner -d cs_weekly -c \
 
 **되돌리는 절차** (인증서 발급 실패, https 접속 장애 때)
 
-1. Ingress에서 TLS 설정과 http → https 리디렉션을 뺌
+1. 차트 `ingress.tls.redirect=false`, `hstsMaxAge=0`(필요하면 `enabled=false`)으로 `helm upgrade`. HSTS를 보낸 뒤라면 브라우저는 `max-age`(300초) 동안 https만 쓰므로 그 시간이 지나야 http로 접속됨
 2. 앱 `APP_BASE_URL=http://<도메인>`(포트·끝 `/` 없이)으로 되돌리고 backend 재시작. **접속 주소와 글자까지 같아야** 새로고침 때 로그인이 유지됩니다(다르면 `/api/auth/session`의 Origin 검사에서 403, `security_events`에 `bad_origin`)
 3. `GOOGLE_*`를 비움(Google 로그인은 도메인·https 필요)
 4. 쿠키 `Secure` 속성이 바뀌므로 사용자는 다시 로그인

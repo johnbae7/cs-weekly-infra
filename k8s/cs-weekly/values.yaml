@@ -17,7 +17,7 @@ secrets:
 
 # 비밀값이 아닌 설정 → ConfigMap (contract.md 4절. 여기 없는 값은 앱 기본값)
 config:
-  APP_BASE_URL: "http://cs.1pk.kr"       # 포트·끝 / 없이(`:80`을 붙이면 Origin 검사 403). 접속 주소와 같아야 함. HTTPS 전환 때 https://cs.1pk.kr
+  APP_BASE_URL: "https://cs.1pk.kr"      # 포트·끝 / 없이(`:443`을 붙이면 Origin 검사 403). 접속 주소와 같아야 함. https 라 세션 쿠키에 Secure
   API_DOCS_ENABLED: "false"              # 운영 필수값: /docs·/redoc·/openapi.json 끔
   MAIL_PROVIDER: "smtp"                  # 운영 필수값
   MAIL_AUTH_PROVIDER: "smtp"             # 팀장 2단계 인증 코드·비밀번호 재설정 메일. console 이면 코드가 로그에만 남아 로그인 불가(앱 담당 요청 12/8)
@@ -51,6 +51,15 @@ frontend:
 
 ingress:
   className: traefik
+  # 이 호스트로 온 요청만 받음(IP 로 접속하면 404). APP_BASE_URL 과 같은 도메인
+  host: cs.1pk.kr
+  # HTTPS 전환 (docs/operations.md 7절). 아래 순서로 하나씩 켬
+  tls:
+    issuer: letsencrypt-prod   # 1) letsencrypt-staging 으로 발급 시험 → 2) letsencrypt-prod. 비우면 인증서 안 만듦
+    secretName: cs-weekly-tls  # 발급된 인증서·개인 키가 저장되는 Secret
+    enabled: true              # 3) 443(websecure) 라우터 켜기. 이때부터 https 접속 가능(http 도 그대로)
+    redirect: true             # 5) http → https 이동 (APP_BASE_URL 을 https 로 바꾼 뒤)
+    hstsMaxAge: 300            # 5) HSTS 초. 300 으로 시작, 안정되면 늘림. 0 이면 안 보냄
   # Ingress 업로드 최대 크기 10MB (contract.md 3절, 앱은 5MB)
   maxBodyBytes: 10485760
   # 로그인·인증 코드·가입·비밀번호 찾기 경로의 IP별 요청 제한(앱 제한과 이중). Traefik 한 개가 전체를 셈

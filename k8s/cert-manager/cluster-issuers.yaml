@@ -1,0 +1,36 @@
+# Let's Encrypt 발급자 2개 (클러스터 전체에서 사용)
+# - staging: 발급 횟수 제한이 넉넉한 시험용. 브라우저가 믿지 않는 인증서를 줌 → 과정이 성공하는지만 확인
+# - prod:    실제 인증서. 같은 도메인 조합은 일주일에 5번까지라 staging 성공 뒤에만 씀
+#
+# 도메인 소유 확인은 HTTP-01: Let's Encrypt가 인터넷에서 80번으로
+#   http://<도메인>/.well-known/acme-challenge/<토큰> 에 접속해 값을 확인
+#   cert-manager가 이 경로를 응답할 임시 Pod·Ingress(class traefik)를 만들었다가 지움
+#
+# email 은 넣지 않음(선택 항목. 공개 저장소에 개인 메일을 남기지 않음)
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-staging-account   # ACME 계정 키 (cert-manager 네임스페이스에 저장)
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-prod-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik
