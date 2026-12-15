@@ -45,6 +45,8 @@ backend:
 frontend:
   replicas: 2
   port: 8080
+  # 종료 전 대기(초). 기본 종료 유예 30초 안에서 끝남
+  preStopSleepSeconds: 5
   resources:
     requests: { cpu: 20m, memory: 32Mi }
     limits: { memory: 128Mi }

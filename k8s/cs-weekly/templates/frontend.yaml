@@ -44,6 +44,13 @@ spec:
           livenessProbe:
             httpGet: { path: /, port: http }
             periodSeconds: 20
+          lifecycle:
+            # 종료 직전 잠시 대기: Endpoint·Traefik 라우팅에서 빠지는 동안 nginx 가 요청을 계속 받게.
+            # 없으면 롤링 업데이트 때 이미 꺼진 Pod 로 요청이 가서 502 (2026-12-15 롤백 검증 중 발견)
+            # 쿠버네티스 내장 sleep 동작: 이미지 안에 sleep 명령이 없어도 kubelet 이 대기
+            preStop:
+              sleep:
+                seconds: {{ .Values.frontend.preStopSleepSeconds }}
           resources:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
           securityContext:
