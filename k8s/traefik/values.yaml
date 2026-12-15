@@ -39,6 +39,17 @@ service:
   spec:
     type: ClusterIP  # 클러스터 안에서만 쓰는 Service (지표 수집 등)
 
+# Ingress 상태(status.loadBalancer.ingress)에 외부 주소 적기 (2026-12-15)
+# - 기본값(publishedService)은 Traefik Service 의 외부 주소를 복사하는데, ClusterIP 라 비어 있음
+#   → Ingress ADDRESS 가 비고, Argo CD 가 Ingress 를 계속 Progressing 으로 판정
+# - 실제 입구인 EIP 를 직접 적음. EIP 가 바뀌면 같이 바꿀 것(terraform output ingress_public_ip)
+providers:
+  kubernetesIngress:
+    publishedService:
+      enabled: false
+    ingressEndpoint:
+      ip: 43.202.190.61
+
 ingressClass:
   enabled: true
   isDefaultClass: true  # ingressClassName 을 생략한 Ingress 도 Traefik 이 처리
