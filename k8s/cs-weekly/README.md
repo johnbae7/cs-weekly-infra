@@ -18,7 +18,7 @@ backend·frontend를 클러스터에 배포하는 차트입니다. 앱과 맞춘
 | Ingress `cs-weekly-auth` | `/api/auth/login`(2단계 인증 코드 포함), `/signup`, `/password/forgot`에 **IP별 요청 제한**을 추가(분당 평균 20, 순간 10). 앱 제한과 이중 |
 | NetworkPolicy `block-imds` | 이 네임스페이스 Pod는 노드 메타데이터(169.254.169.254)에 접근 불가 → 노드 IAM 권한을 얻지 못함 |
 | Job `db-migrate` (Helm hook) | 설치·업그레이드 **전에** `alembic upgrade head` → `apply_roles`. 실패하면 배포 중단 |
-| CronJob `purge-pii` | 기본 꺼짐. 백업과 건수 확인 뒤 `purgePii.enabled=true` |
+| CronJob `purge-pii` | 평일 10시(Asia/Seoul) `purge_pii --apply`. 접수일시 30일이 지난 상담 행의 개인정보 정리(되돌릴 수 없음). 2026-12-15 켬(백업 → `--apply` 없이 건수 확인 → 첫 실행은 `kubectl create job --from=cronjob/purge-pii`로 지켜보며) |
 
 비밀값은 차트에 없습니다. 미리 만든 Secret 2개를 이름으로 씁니다.
 
