@@ -180,8 +180,10 @@ docker exec cs-weekly-db psql -U cs_owner -d cs_weekly -c \
 
 - 클러스터로 들어오는 포트가 필요 없고, Actions에 AWS 권한·kubeconfig를 주지 않습니다.
 - 배포 기록이 인프라 저장소 커밋으로 남고, 롤백은 그 커밋을 되돌리는 것입니다.
-- 필요한 것: 앱 저장소 Actions가 인프라 저장소에 쓸 수 있는 권한(fine-grained 토큰 또는 GitHub App). 대안은 Argo CD Image Updater가 GHCR을 직접 보는 방식(정할 때 이 절 갱신).
-- **일정**: 1차 배포(12/4)는 인프라 담당이 SSM 터널로 `helm`·`kubectl`로 직접 배포 → Argo CD는 12/16 통합 전에 붙임.
+- **적용 (2026-12-15)**: Argo CD v3.6.6 설치, Application `cs-weekly` 자동 Sync(selfHeal 켬, prune 끔). helm으로 설치했던 리소스를 재시작 없이 넘겨받고 Helm 설치 기록은 삭제. 설치·운영은 [`k8s/argocd/README.md`](../k8s/argocd/README.md).
+- **브랜치 보호 (2026-12-15)**: 자동 Sync를 켜면 main이 곧 운영 상태가 되므로, 그 전에 Ruleset "main 보호"(삭제 금지, force push 금지, PR 필수·필요 승인 0명, 우회 허용 없음)를 적용.
+- **태그 변경 PR 자동화**: GitHub App으로 함(권한을 인프라 저장소 contents·pull requests로 한정, 개인 계정과 무관). deploy key는 브랜치 push까지만 되고 PR 생성(API)은 안 됨. App은 PR까지만 만들고 머지는 사람이 함(브랜치 보호로 main 직접 push 불가).
+- 1차 배포(12/10)는 인프라 담당이 SSM 터널로 `helm`으로 직접 배포했습니다.
 
 ## 7. HTTPS 전환 계획
 

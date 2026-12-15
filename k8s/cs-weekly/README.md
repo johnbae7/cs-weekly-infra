@@ -29,6 +29,9 @@ backend·frontend를 클러스터에 배포하는 차트입니다. 앱과 맞춘
 
 ## 2. 처음 배포
 
+**2026-12-15부터 이 차트는 Argo CD가 배포합니다**(`k8s/argocd/README.md`). 아래 `helm` 명령은 클러스터를 새로 만들 때의 기록이며, 지금 클러스터의 cs-weekly에는 `helm upgrade`·`helm rollback`을 쓰지 않습니다.
+새 클러스터라면 1) Secret을 만든 뒤 Argo CD Application을 등록하면 됩니다.
+
 준비: 클러스터 켜짐(DB 장비 Tailscale 먼저), SSM 터널, `aws login`, Parameter Store에 SMTP·LLM 값
 
 ```bash
@@ -80,16 +83,18 @@ docker exec cs-weekly-db psql -U cs_owner -d cs_weekly -c \
 - 결과가 0행이면 배포합니다. 행이 있으면 끝날 때까지 기다립니다(생성은 최대 180초, 발송은 수신자 수에 비례).
 - 그래도 끊겼다면: 끊긴 순간 보내던 수신자는 '보내는 중'으로 남고, `REDELIVER_STALE_MINUTES`(기본 10분)가 지나면 팀장이 재전달(API-10)로 남은 수신자에게 이어서 보낼 수 있습니다. 이미 보낸 수신자는 건너뜁니다.
 
-```bash
-# 배포: 태그만 바꿈 (앱 저장소 main 커밋 SHA)
-helm upgrade cs-weekly k8s/cs-weekly -n cs-weekly --set image.tag=sha-<새 커밋> --wait
+**배포 (Argo CD, 2026-12-15부터)**: `values.yaml`의 `image.tag`를 앱 저장소 main 커밋 SHA(`sha-<커밋>`)로 바꾸는 PR을 머지합니다. Argo CD가 최대 약 3분 안에 감지해 PreSync 훅(ConfigMap, `db-migrate` Job) → 롤링 업데이트 순서로 반영합니다.
 
-# 롤백
-helm rollback cs-weekly -n cs-weekly
+```bash
+# 반영 확인
+kubectl -n argocd get application cs-weekly          # Synced / Healthy
+kubectl -n cs-weekly get deploy backend -o jsonpath='{.spec.template.spec.containers[0].image}'
 ```
 
+**롤백**: 태그를 바꾼 머지 커밋을 되돌리는 PR(`git revert -m 1 <머지 커밋>`)을 만들어 머지합니다. 배포와 같은 경로로 이전 태그가 반영되고, 롤백도 PR로 기록이 남습니다.
+
 - 새 마이그레이션(예: 0010)이 있으면 배포 전에 `onprem-db/backup.sh`로 백업합니다. 마이그레이션은 `db-migrate` Job이 배포 전에 적용합니다.
-- 마이그레이션은 되돌리지 않습니다(`helm rollback`은 앱만 되돌림). 되돌려야 하면 백업에서 복원합니다.
+- 마이그레이션은 되돌리지 않습니다(태그를 되돌려도 앱만 되돌아감). 되돌려야 하면 백업에서 복원합니다.
 
 ## 5. 정할 것
 
