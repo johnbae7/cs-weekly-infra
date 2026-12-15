@@ -81,7 +81,7 @@ migration:
 
 # 개인정보 정리 CronJob (contract.md 4절 (가)). 첫 실행은 되돌릴 수 없으므로 백업·건수 확인 뒤 켬
 purgePii:
-  enabled: false
+  enabled: true                # 켬: 백업·건수 확인 뒤(첫 실행은 수동 Job으로 지켜보며)
   schedule: "0 10 * * 1-5"     # 평일 10시(한국 시간), 가동 시간 09~18시 안
   timeZone: "Asia/Seoul"
 
