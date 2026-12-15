@@ -47,7 +47,9 @@ aws ec2 stop-instances --instance-ids <worker-1 ID> <worker-2 ID> <control-plane
 
 **켠 직후 2~3분은 기다립니다.** 노드의 컨테이너가 모두 다시 시작되면서 `calico-node`가 잠시 `Unknown`·`0/1`로 보이다가 스스로 Ready가 됩니다(2026-12-10 확인, 약 2분). 그 전에 배포·점검을 시작하지 않습니다. 몇 분이 지나도 Ready가 안 되면 `kubectl get pods -n calico-system -o wide`에서 calico-node의 IP가 VPC 사설 IP(`10.0.1.x`)인지 봅니다(Tailscale 주소 `100.x`면 노드 주소 감지 문제, 10절).
 
-**SSM 터널은 20분 동안 쓰지 않으면 끊깁니다**(유휴 세션 타임아웃 기본값). `127.0.0.1:6443 ... refused`가 나오면 터널을 다시 엽니다. 앱 접속에는 영향이 없습니다.
+**SSM 터널은 60분 동안 쓰지 않으면 끊깁니다**(유휴 세션 타임아웃. 기본 20분에서 2026-12-15 60분으로 변경, Session Manager Preferences). `127.0.0.1:6443 ... refused`가 나오면 터널을 다시 엽니다. 앱 접속에는 영향이 없습니다. 작업이 끝나면 터널을 닫습니다.
+
+켠 직후에는 Traefik·kube-state-metrics 처럼 API 서버에 붙는 Pod 가 Calico 보다 먼저 떠서 몇 번 재시작(CrashLoopBackOff)했다가 스스로 정상이 됩니다(2026-12-15 확인). 이것도 2~3분 기다리면 됩니다.
 
 **노드 셸 접속**
 
@@ -180,7 +182,7 @@ docker exec cs-weekly-db psql -U cs_owner -d cs_weekly -c \
 
 - 클러스터로 들어오는 포트가 필요 없고, Actions에 AWS 권한·kubeconfig를 주지 않습니다.
 - 배포 기록이 인프라 저장소 커밋으로 남고, 롤백은 그 커밋을 되돌리는 것입니다.
-- **적용 (2026-12-15)**: Argo CD v3.6.6 설치, Application `cs-weekly` 자동 Sync(selfHeal 켬, prune 끔). helm으로 설치했던 리소스를 재시작 없이 넘겨받고 Helm 설치 기록은 삭제. 설치·운영은 [`k8s/argocd/README.md`](../k8s/argocd/README.md).
+- **적용 (2026-12-15)**: Argo CD v3.6.6 설치, Application `cs-weekly` 자동 Sync(selfHeal 켬, prune 끔). helm으로 설치했던 리소스를 재시작 없이 넘겨받고 Helm 설치 기록은 삭제. 설치·운영은 [`k8s/argocd/README.md`](../k8s/argocd/README.md). 머지 뒤 3분이 지나도 반영되지 않으면 `kubectl -n argocd annotate application cs-weekly argocd.argoproj.io/refresh=normal --overwrite` 로 바로 Git 을 다시 확인하게 합니다(Argo CD 화면의 Refresh).
 - **브랜치 보호 (2026-12-15)**: 자동 Sync를 켜면 main이 곧 운영 상태가 되므로, 그 전에 Ruleset "main 보호"(삭제 금지, force push 금지, PR 필수·필요 승인 0명, 우회 허용 없음)를 적용.
 - **태그 변경 PR 자동화**: GitHub App으로 함(권한을 인프라 저장소 contents·pull requests로 한정, 개인 계정과 무관). deploy key는 브랜치 push까지만 되고 PR 생성(API)은 안 됨. App은 PR까지만 만들고 머지는 사람이 함(브랜치 보호로 main 직접 push 불가).
 - 1차 배포(12/10)는 인프라 담당이 SSM 터널로 `helm`으로 직접 배포했습니다.
