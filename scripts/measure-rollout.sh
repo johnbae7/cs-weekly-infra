@@ -18,6 +18,14 @@ want="${1:-}"; min="${2:-0}"
 URL="${URL:-https://cs.1pk.kr}"
 NS="${NS:-cs-weekly}"
 APP="${APP:-cs-weekly}"
+
+# 시작 전 확인: 클러스터(SSM 터널·KUBECONFIG)와 Argo CD Application 에 접속되는지.
+# 안 되면 상태를 못 읽은 채 최대 6분을 기다리게 되므로 바로 멈춤
+if ! kubectl -n argocd get application "$APP" >/dev/null 2>&1; then
+  echo "클러스터에 접속할 수 없거나 Application $APP 이 없습니다(SSM 터널·KUBECONFIG 확인). 측정을 시작하지 않습니다." >&2
+  exit 1
+fi
+
 start=$(date +%s)
 log=$(mktemp)
 
@@ -35,8 +43,12 @@ trap 'kill $pid 2>/dev/null; rm -f "$log"' EXIT
 
 echo "시작 $(date +%H:%M:%S)  기대 태그=$want  최소 측정=${min}초"
 for i in $(seq 1 36); do
-  app=$(kubectl -n argocd get application "$APP" \
-        -o jsonpath='{.status.sync.status}/{.status.health.status} rev={.status.sync.revision}' | cut -c1-36)
+  if ! app=$(kubectl -n argocd get application "$APP" \
+        -o jsonpath='{.status.sync.status}/{.status.health.status} rev={.status.sync.revision}' 2>/dev/null); then
+    echo "$(date +%H:%M:%S)  클러스터 접속 끊김(SSM 터널 확인). 요청 측정은 계속합니다"
+    sleep 10; continue
+  fi
+  app=$(echo "$app" | cut -c1-36)
   be=$(kubectl -n "$NS" get deploy backend  -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://')
   fe=$(kubectl -n "$NS" get deploy frontend -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://')
   printf "%s  %-36s  backend=%s frontend=%s\n" "$(date +%H:%M:%S)" "$app" "$be" "$fe"
@@ -58,4 +70,4 @@ nbad=$(printf "%s" "$bad" | grep -c .)
 echo
 echo "== 측정 결과: 요청 쌍 ${total}회, 기대와 다른 응답 ${nbad}회 (화면 기대 200, API 기대 401) =="
 [ "$nbad" -gt 0 ] && { echo "시각     화면 API"; echo "$bad"; }
-kubectl -n "$NS" get pods -o wide
+kubectl -n "$NS" get pods -o wide 2>/dev/null || echo "(Pod 목록: 클러스터 접속 끊김)"
