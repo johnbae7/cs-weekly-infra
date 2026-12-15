@@ -32,10 +32,17 @@ spec:
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          # 반드시 분산(DoNotSchedule). 고장·점검(cordon) 노드처럼 테인트가 붙은 노드는 계산에서 빼서(Honor)
+          # 워커 하나가 멈췄을 때 Pending 되지 않게 함
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: backend
+          # 같은 ReplicaSet(버전)의 Pod 끼리만 셈. 없으면 롤링 업데이트 중 곧 지워질 옛 Pod 까지 세어
+          # 새 Pod 2개가 한 노드에 몰릴 수 있음(2026-12-15 롤백 검증 중 frontend 3번 연속 확인)
+          matchLabelKeys:
+            - pod-template-hash
       containers:
         - name: backend
           image: "{{ .Values.image.registry }}/cs-weekly-backend:{{ .Values.image.tag }}"
