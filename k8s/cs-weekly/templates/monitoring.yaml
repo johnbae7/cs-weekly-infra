@@ -19,3 +19,21 @@ spec:
       path: /metrics
       interval: {{ .Values.monitoring.scrapeInterval }}
 {{- end }}
+{{- if .Values.monitoring.enabled }}
+---
+# Grafana 대시보드 "CS 위클리 운영" (files/dashboards/*.json)
+# kube-prometheus-stack 의 Grafana sidecar 가 레이블 grafana_dashboard=1 인 ConfigMap 을 모든 네임스페이스에서 읽어 자동 등록
+# 대시보드를 바꿀 때는 JSON 을 고쳐 PR → Argo CD 반영(화면에서 고친 내용은 다음 반영 때 덮어써짐)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  labels:
+    grafana_dashboard: "1"
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+data:
+{{- range $path, $_ := .Files.Glob "files/dashboards/*.json" }}
+  {{ base $path }}: |-
+{{ $.Files.Get $path | indent 4 }}
+{{- end }}
+{{- end }}
