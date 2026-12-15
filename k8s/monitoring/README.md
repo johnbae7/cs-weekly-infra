@@ -35,6 +35,66 @@ kubectl -n monitoring get secret monitoring-grafana -o jsonpath='{.data.admin-pa
 kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090
 ```
 
-## 4. Discord 알림 (예정)
+## 4. 알림 → Discord
 
-웹훅 URL 은 Parameter Store `/cs-weekly/prod/DISCORD_WEBHOOK_URL`(SecureString)에 두고 Secret 으로 만들어 Alertmanager 에 연결합니다.
+```
+PrometheusRule(앱 규칙은 cs-weekly 차트, 기본 규칙은 kube-prometheus-stack)
+  → Prometheus 평가 → Alertmanager(묶기·중복 제거·억제) → Discord 채널(warning·critical 만)
+```
+
+### 4-1. 연결 (처음 한 번, 그리고 웹훅 URL 을 바꿀 때)
+
+웹훅 URL 은 Parameter Store `/cs-weekly/prod/DISCORD_WEBHOOK_URL`(SecureString)에 두고, 설정·Git 에는 쓰지 않습니다.
+Alertmanager 는 Secret 을 파일(`webhook_url_file`)로 읽습니다.
+
+```bash
+# 1) Secret 먼저 (없으면 Alertmanager Pod 가 볼륨을 못 붙여 뜨지 않음)
+KUBECONFIG=~/.kube/cs-weekly.conf bash scripts/make-monitoring-secrets.sh
+# 2) Alertmanager 설정 반영
+helm upgrade monitoring prometheus-community/kube-prometheus-stack --version 96.2.1 \
+  -n monitoring -f k8s/monitoring/values.yaml --wait --timeout 10m
+```
+
+### 4-2. 경로 (values.yaml `alertmanager.config`)
+
+| 알림 | 보내는 곳 |
+|---|---|
+| severity `critical`·`warning` | Discord (해결되면 한 번 더) |
+| Watchdog·InfoInhibitor(항상 울리는 확인용), `info`, 그 밖 | 보내지 않음(`null`) |
+
+- 묶음: `alertname`·`namespace` 별, 처음 30초 모은 뒤 전송, 해결 안 되면 4시간마다 다시
+- 같은 대상에 critical 이 울리면 warning·info 는 억제(차트 기본 inhibit_rules 그대로)
+- 시각은 UTC 로 표시(Alertmanager 템플릿 기본)
+
+### 4-3. 앱 알림 규칙 (`k8s/cs-weekly/templates/monitoring.yaml`)
+
+| 알림 | 조건 | 심각도 |
+|---|---|---|
+| CsWeeklyBackendUnavailable | backend 준비된 Pod 0개, 2분 | critical |
+| CsWeeklyFrontendUnavailable | frontend 준비된 Pod 0개, 2분 | critical |
+| CsWeeklyIngress5xxHigh | 입구(https) 5xx 비율 5% 초과, 5분 (요청이 초당 0.05 이상일 때만) | warning |
+| CsWeeklyLLMFailures | 최근 30분 LLM 호출 실패 3회 이상 | warning |
+| CsWeeklyBackendSlow | backend p95 응답 2초 초과, 10분 | warning |
+
+backend readiness 가 DB 연결을 확인하므로 DB 장비(맥북)·Tailscale 이 끊기면 CsWeeklyBackendUnavailable 이 울립니다.
+
+### 4-4. 검사
+
+```bash
+bash scripts/test-alert-rules.sh   # promtool check + 단위 시험(k8s/cs-weekly/tests/alert-rules-test.yaml). 클러스터 불필요, Docker 필요
+# Alertmanager 설정 검사·경로 시험 (렌더링한 alertmanager.yaml 로)
+docker run --rm -v "$PWD/am.yaml:/am.yaml:ro" --entrypoint amtool quay.io/prometheus/alertmanager:v0.35.1 check-config /am.yaml
+docker run --rm -v "$PWD/am.yaml:/am.yaml:ro" --entrypoint amtool quay.io/prometheus/alertmanager:v0.35.1 \
+  config routes test --config.file=/am.yaml severity=critical alertname=CsWeeklyBackendUnavailable   # → discord
+```
+
+Discord 까지 실제로 가는지는 시험 알림을 Alertmanager 에 직접 넣어 확인합니다(규칙과 무관하게 경로만 시험).
+
+```bash
+cat > /tmp/test-alert.json <<'JSON'
+[{"labels":{"alertname":"CsWeeklyTestAlert","severity":"warning","namespace":"cs-weekly"},
+  "annotations":{"summary":"알림 경로 시험입니다. 무시하세요."}}]
+JSON
+kubectl create --raw /api/v1/namespaces/monitoring/services/monitoring-kube-prometheus-alertmanager:9093/proxy/api/v2/alerts -f /tmp/test-alert.json
+# 약 30초 뒤 Discord 에 [발생] 메시지. 5분(resolve_timeout) 뒤 [해결] 메시지
+```
