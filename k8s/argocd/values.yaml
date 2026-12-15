@@ -1,0 +1,50 @@
+# Argo CD Helm values
+# 차트: argo/argo-cd 10.20.12 (Argo CD v3.6.6)
+#
+# 설치:
+#   helm repo add argo https://argoproj.github.io/argo-helm
+#   helm upgrade --install argocd argo/argo-cd --version 10.20.12 \
+#     -n argocd --create-namespace -f k8s/argocd/values.yaml --wait
+#
+# 구성 요지
+# - 관리 화면(argocd-server)은 외부에 열지 않음: Ingress 없음, Service 는 ClusterIP(차트 기본값)
+#   → 접속은 SSM 터널(6443) + kubectl port-forward 로만 (README 참고). 6443 을 열지 않은 것과 같은 원칙
+# - pull 방식: Argo CD 가 클러스터 안에서 공개 인프라 저장소를 읽어 감 → 저장소 자격 증명 불필요, 들어오는 포트 불필요
+# - 쓰지 않는 구성 요소는 끔: Dex(외부 SSO 로그인), Notifications(알림은 Alertmanager → Discord 로 따로)
+# - 워커 2대(t4g.large)에 모니터링 스택도 올라가므로 자원 요청·제한을 지정
+
+dex:
+  enabled: false
+
+notifications:
+  enabled: false
+
+configs:
+  params:
+    # 저장소 변경 확인 주기(기본 120초 + 최대 60초 지연). 웹훅은 쓰지 않음(클러스터로 들어오는 경로를 열지 않으므로)
+    timeout.reconciliation: 120s
+
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 768Mi }
+
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }   # helm template 렌더링에 씀
+
+server:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+redis:
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+applicationSet:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }

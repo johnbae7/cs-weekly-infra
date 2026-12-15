@@ -1,0 +1,36 @@
+# Argo CD Application: 인프라 저장소 main 의 k8s/cs-weekly(Helm 차트) → cs-weekly 네임스페이스
+#
+# 적용: kubectl apply -f k8s/argocd/applications/cs-weekly.yaml
+#
+# - 저장소가 공개라 Argo CD 에 저장소 자격 증명을 등록하지 않음
+# - releaseName 을 지금까지 helm 으로 설치한 이름(cs-weekly)과 같게 두어 리소스 이름·레이블이 바뀌지 않게 함
+# - 비밀값(Secret cs-weekly-server, cs-weekly-migration)은 Git 에 없음 → scripts/make-app-secrets.sh 로 따로 만듦
+# - Helm hook(ConfigMap -10, db-migrate Job 0)은 Argo CD 가 PreSync hook 으로 실행
+# - syncPolicy: 자동 Sync. 2026-12-15 helm 으로 설치한 리소스를 수동 Sync 로 넘겨받은 뒤 켬
+#   selfHeal: 누가 kubectl 로 직접 바꾸면 Git 상태로 되돌림
+#   prune: false — Git 에서 지운 리소스를 자동으로 지우지 않음(실수로 파일을 지워도 운영 리소스가 바로 사라지지 않게).
+#          지울 때는 Argo CD 에서 확인하고 수동으로 prune
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cs-weekly
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/johnbae7/cs-weekly-infra.git
+    targetRevision: main
+    path: k8s/cs-weekly
+    helm:
+      releaseName: cs-weekly
+      valueFiles:
+        - values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cs-weekly
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: false
+    syncOptions:
+      - CreateNamespace=false   # 네임스페이스는 Secret 스크립트가 만듦
