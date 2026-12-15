@@ -1,0 +1,21 @@
+# Traefik 지표 수집 (입구에서 본 요청 수·응답 코드·응답 시간)
+# backend 지표에는 Traefik 이 직접 만든 응답(예: 롤링 업데이트 중 꺼진 Pod 로 보내 생긴 502)이 잡히지 않으므로 입구 지표도 수집
+#
+# Traefik 차트의 metrics.prometheus.serviceMonitor 를 켜면 Pod 템플릿 어노테이션이 바뀌어 Traefik 이 재시작됨
+# (hostPort·maxSurge 0 이라 몇 초 끊김) → 대신 PodMonitor 로 기존 metrics 포트(9100)를 직접 수집. Traefik 변경 없음
+#
+# 적용: kubectl apply -f k8s/monitoring/traefik-podmonitor.yaml
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: traefik
+  namespace: traefik
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: traefik
+      app.kubernetes.io/instance: traefik-traefik
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
