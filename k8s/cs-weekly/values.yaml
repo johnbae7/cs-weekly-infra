@@ -87,3 +87,8 @@ purgePii:
 
 # 앱 Pod가 노드 메타데이터(IMDS, 169.254.169.254)로 노드 IAM 권한을 얻지 못하게 막음 (앱 PR #5 11-9)
 blockImds: true
+
+# 모니터링 (kube-prometheus-stack 설치 뒤 켬, 2026-12-15)
+monitoring:
+  enabled: true
+  scrapeInterval: 30s

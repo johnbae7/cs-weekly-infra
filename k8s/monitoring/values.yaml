@@ -1,0 +1,89 @@
+# kube-prometheus-stack Helm values
+# 차트: prometheus-community/kube-prometheus-stack 96.2.1 (Prometheus Operator v0.95.2)
+#
+# 설치 (k8s/monitoring/README.md):
+#   helm upgrade --install monitoring prometheus-community/kube-prometheus-stack --version 96.2.1 \
+#     -n monitoring --create-namespace -f k8s/monitoring/values.yaml --wait --timeout 10m
+#
+# 구성 요지
+# - kubeadm 은 scheduler·controller-manager·etcd·kube-proxy 지표 포트를 127.0.0.1 에만 엶
+#   → 그대로 두면 스크레이프 실패로 "...Down" 알림이 바로 울리므로 이 대상과 관련 기본 규칙을 끔
+# - 데이터는 StorageClass local-path(노드 루트 EBS)에 저장 → 인스턴스를 중지했다 켜도 유지
+# - Grafana 는 외부 비공개(Ingress 없음). SSM 터널 + port-forward 로만. 관리자 비밀번호는 차트가 무작위 생성
+# - 앱 전용 ServiceMonitor·알림 규칙·대시보드는 cs-weekly 차트(Argo CD)에서 관리
+#   → 모든 네임스페이스의 ServiceMonitor·PrometheusRule 을 레이블 조건 없이 읽게 함
+
+# kubeadm 컨트롤 플레인 구성 요소: 127.0.0.1 바인드라 끔
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+defaultRules:
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeProxy: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+
+prometheus:
+  prometheusSpec:
+    # 다른 네임스페이스·다른 Helm release 의 ServiceMonitor·PodMonitor·PrometheusRule 도 읽음
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    # 12/28 발표 뒤 삭제. 노드 루트 디스크 30GiB 를 다른 것과 나눠 쓰므로 크기 상한도 둠
+    retention: 15d
+    retentionSize: 6GB
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 8Gi   # local-path 는 크기를 강제하지 않음(표시용). 실제 상한은 retentionSize
+    resources:
+      requests: { cpu: 100m, memory: 512Mi }
+      limits: { memory: 1536Mi }
+
+alertmanager:
+  alertmanagerSpec:
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 1Gi   # 알림 묵음(silence)·알림 기록 유지
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { memory: 128Mi }
+  # Discord 연결은 웹훅 URL 을 Secret 으로 만든 뒤 추가 (README 4절)
+
+grafana:
+  resources:
+    requests: { cpu: 20m, memory: 128Mi }
+    limits: { memory: 384Mi }
+  # 대시보드는 레이블 grafana_dashboard=1 인 ConfigMap 을 모든 네임스페이스에서 읽음(차트 기본값)
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 10m, memory: 24Mi }
+    limits: { memory: 64Mi }
