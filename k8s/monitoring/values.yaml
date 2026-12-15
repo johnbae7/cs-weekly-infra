@@ -65,7 +65,53 @@ alertmanager:
     resources:
       requests: { cpu: 10m, memory: 32Mi }
       limits: { memory: 128Mi }
-  # Discord 연결은 웹훅 URL 을 Secret 으로 만든 뒤 추가 (README 4절)
+    # Discord 웹훅 URL: scripts/make-monitoring-secrets.sh 가 Parameter Store 에서 만든 Secret.
+    # /etc/alertmanager/secrets/alertmanager-discord/webhook-url 파일로 마운트됨 → 설정·Git 에 URL 을 쓰지 않음
+    secrets:
+      - alertmanager-discord
+
+  # 알림 경로 (README 4절). 이 값을 쓰면 차트 기본 설정 전체를 대체하므로 기본 inhibit_rules 도 그대로 옮겨 둠
+  config:
+    global:
+      resolve_timeout: 5m
+    # 같은 대상의 심각한 알림이 울리면 덜 심각한 알림은 보내지 않음 (차트 기본값)
+    inhibit_rules:
+      - source_matchers: ['severity = critical']
+        target_matchers: ['severity =~ warning|info']
+        equal: ['namespace', 'alertname']
+      - source_matchers: ['severity = warning']
+        target_matchers: ['severity = info']
+        equal: ['namespace', 'alertname']
+      - source_matchers: ['alertname = InfoInhibitor']
+        target_matchers: ['severity = info']
+        equal: ['namespace']
+      - target_matchers: ['alertname = InfoInhibitor']
+    route:
+      group_by: ['alertname', 'namespace']
+      group_wait: 30s        # 처음 울린 뒤 같은 묶음을 모으는 시간
+      group_interval: 5m     # 같은 묶음에 새 알림이 더해졌을 때 다시 보내는 간격
+      repeat_interval: 4h    # 해결되지 않은 알림을 다시 보내는 간격
+      receiver: 'null'       # 아래 조건에 맞지 않는 알림(info 등)은 보내지 않음
+      routes:
+        # 항상 울리는 경로 확인용 알림은 Discord 로 보내지 않음
+        - receiver: 'null'
+          matchers: ['alertname =~ "Watchdog|InfoInhibitor"']
+        - receiver: discord
+          matchers: ['severity =~ "warning|critical"']
+    receivers:
+      - name: 'null'
+      - name: discord
+        discord_configs:
+          - webhook_url_file: /etc/alertmanager/secrets/alertmanager-discord/webhook-url
+            send_resolved: true    # 해결되면 초록색으로 한 번 더 알림
+            title: '[{{ if eq .Status "firing" }}발생{{ else }}해결{{ end }}] {{ .CommonLabels.alertname }}{{ if .CommonLabels.namespace }} · {{ .CommonLabels.namespace }}{{ end }}'
+            message: |-
+              {{ range .Alerts }}**{{ .Labels.severity }}** {{ .Annotations.summary }}
+              {{ if .Annotations.description }}{{ .Annotations.description }}
+              {{ end }}시작 {{ .StartsAt.Format "01/02 15:04 UTC" }}{{ if eq .Status "resolved" }} · 해결 {{ .EndsAt.Format "01/02 15:04 UTC" }}{{ end }}
+              {{ end }}
+    templates:
+      - '/etc/alertmanager/config/*.tmpl'
 
 grafana:
   resources:
