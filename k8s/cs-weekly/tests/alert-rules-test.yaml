@@ -1,0 +1,44 @@
+# 앱 알림 규칙 단위 시험 (scripts/test-alert-rules.sh). rules.yaml 은 스크립트가 차트에서 뽑아 만듦
+rule_files: [rules.yaml]
+evaluation_interval: 30s
+tests:
+  # backend Pod 가 0 이 된 뒤 2분이 지나야 울림 (DB 장비가 꺼진 상황)
+  - interval: 30s
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="cs-weekly", deployment="backend"}'
+        values: '2 2 0 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: CsWeeklyBackendUnavailable
+        exp_alerts: []            # 0 이 된 지 1분 → 아직 pending
+      - eval_time: 4m
+        alertname: CsWeeklyBackendUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: cs-weekly, deployment: backend}
+            exp_annotations:
+              summary: backend 준비된 Pod 가 0개입니다. API 전체가 응답하지 않습니다(화면은 503).
+              description: 대부분 DB 연결 문제입니다. DB 장비(맥북) 전원·Docker·Tailscale 을 확인하세요(docs/operations.md 10절). 그다음 kubectl -n cs-weekly describe pod 로 readiness 실패 이유를 봅니다.
+  # 입구 5xx: 초당 1요청 중 10%가 5xx 로 5분 넘게 지속되면 울림
+  - interval: 1m
+    input_series:
+      - series: 'traefik_entrypoint_requests_total{entrypoint="websecure", code="200"}'
+        values: '0+54x20'
+      - series: 'traefik_entrypoint_requests_total{entrypoint="websecure", code="502"}'
+        values: '0+6x20'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: CsWeeklyIngress5xxHigh
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: 입구(https) 5xx 비율이 10% 입니다(5분 평균, 기준 5%).
+              description: 대시보드 "CS 위클리 운영" 1영역에서 앱(backend) 5xx 와 비교하세요. 입구만 높으면 Pod 교체·라우팅 문제, 둘 다 높으면 앱 문제입니다.
+  # 요청이 거의 없을 때(분당 1건) 5xx 1건으로는 울리지 않음
+  - interval: 1m
+    input_series:
+      - series: 'traefik_entrypoint_requests_total{entrypoint="websecure", code="502"}'
+        values: '0+1x20'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: CsWeeklyIngress5xxHigh
+        exp_alerts: []

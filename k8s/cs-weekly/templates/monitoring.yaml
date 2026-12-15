@@ -37,3 +37,71 @@ data:
 {{ $.Files.Get $path | indent 4 }}
 {{- end }}
 {{- end }}
+{{- if .Values.monitoring.enabled }}
+---
+# 앱 알림 규칙 → Prometheus 가 평가 → Alertmanager → Discord(severity warning·critical) (k8s/monitoring/README.md 4절)
+# annotations 안의 Prometheus 템플릿($value)은 Helm 이 해석하지 않게 {{`...`}} 로 감쌈
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cs-weekly-alerts
+  labels:
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: cs-weekly.availability
+      rules:
+        # backend readiness 는 DB 연결까지 확인함 → DB 장비(맥북)·Tailscale 이 끊겨도 0 이 됨
+        - alert: CsWeeklyBackendUnavailable
+          expr: kube_deployment_status_replicas_available{namespace="cs-weekly", deployment="backend"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: backend 준비된 Pod 가 0개입니다. API 전체가 응답하지 않습니다(화면은 503).
+            description: 대부분 DB 연결 문제입니다. DB 장비(맥북) 전원·Docker·Tailscale 을 확인하세요(docs/operations.md 10절). 그다음 kubectl -n cs-weekly describe pod 로 readiness 실패 이유를 봅니다.
+        - alert: CsWeeklyFrontendUnavailable
+          expr: kube_deployment_status_replicas_available{namespace="cs-weekly", deployment="frontend"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: frontend 준비된 Pod 가 0개입니다. 화면이 열리지 않습니다.
+            description: kubectl -n cs-weekly get pods 로 상태를 보고, 최근 배포라면 Argo CD 에서 롤백(배포 PR 되돌리기)을 검토하세요.
+        # 입구(Traefik)에서 본 5xx: 앱까지 가지 못한 실패(502 등)도 포함. 요청이 거의 없을 때 한두 건으로 울리지 않게 요청량 조건을 둠
+        - alert: CsWeeklyIngress5xxHigh
+          expr: |
+            (
+              sum(rate(traefik_entrypoint_requests_total{entrypoint="websecure", code=~"5.."}[5m]))
+              / sum(rate(traefik_entrypoint_requests_total{entrypoint="websecure"}[5m]))
+            ) > 0.05
+            and sum(rate(traefik_entrypoint_requests_total{entrypoint="websecure"}[5m])) > 0.05
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`입구(https) 5xx 비율이 {{ $value | humanizePercentage }} 입니다(5분 평균, 기준 5%).`}}
+            description: 대시보드 "CS 위클리 운영" 1영역에서 앱(backend) 5xx 와 비교하세요. 입구만 높으면 Pod 교체·라우팅 문제, 둘 다 높으면 앱 문제입니다.
+    - name: cs-weekly.ai
+      rules:
+        - alert: CsWeeklyLLMFailures
+          expr: sum(increase(cs_llm_requests_total{result="failure"}[30m])) >= 3
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`최근 30분 동안 LLM 호출이 {{ $value | humanize }}번 실패했습니다.`}}
+            description: API 키 만료·사용량 한도·업체 장애를 확인하세요. 키 교체는 Parameter Store 갱신 → make-app-secrets.sh → backend 재시작(12/10 기록).
+    - name: cs-weekly.latency
+      rules:
+        # 보고서 생성(LLM)은 백그라운드 작업이라 이 응답 시간에 들어가지 않음
+        - alert: CsWeeklyBackendSlow
+          expr: |
+            histogram_quantile(0.95, sum by (le) (rate(cs_http_request_duration_seconds_bucket[5m]))) > 2
+            and sum(rate(cs_http_requests_total[5m])) > 0.05
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`backend p95 응답 시간이 {{ $value | humanizeDuration }} 입니다(기준 2초, 10분 지속).`}}
+            description: 대시보드 2영역에서 Pod CPU·메모리, DB 장비 상태를 확인하세요.
+{{- end }}
