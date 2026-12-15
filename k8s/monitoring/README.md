@@ -98,3 +98,9 @@ JSON
 kubectl create --raw /api/v1/namespaces/monitoring/services/monitoring-kube-prometheus-alertmanager:9093/proxy/api/v2/alerts -f /tmp/test-alert.json
 # 약 30초 뒤 Discord 에 [발생] 메시지. 5분(resolve_timeout) 뒤 [해결] 메시지
 ```
+
+## 5. 장애 재현 기록
+
+- 2026-12-15 온프레미스 DB 중단: [`docs/incidents/2026-12-15-db-outage-drill.md`](../../docs/incidents/2026-12-15-db-outage-drill.md) — 감지 약 30초, Discord 알림 3분 22초, 조치 후 12초 만에 Pod 재시작 없이 복구
+- 기록 도구: `scripts/record-incident.sh` (10초마다 화면·API 응답, backend 준비 Pod, 알림 상태)
+- 알림 시험은 Discord 전송(Alertmanager `alertmanager_notifications_total{integration="discord"}`)을 확인한 뒤 복구합니다. firing 직후 30초(`group_wait`) 안에 해결되면 아무것도 보내지 않습니다
