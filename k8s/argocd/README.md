@@ -72,3 +72,25 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
 Argo CD 는 Ingress 의 `status.loadBalancer.ingress` 에 주소가 있어야 Healthy 로 봅니다.
 Traefik Service 가 ClusterIP 라 기본값으로는 비어 있어 앱이 계속 Progressing 이었습니다.
 `k8s/traefik/values.yaml` 에 `ingressEndpoint.ip`(EIP)를 넣어 해결했습니다. **EIP 가 바뀌면 이 값도 바꿉니다.**
+
+## 6. 배포 중 무중단 측정
+
+`scripts/measure-rollout.sh`: 0.5초마다 화면(200)·API(401)를 요청하며 교체 중 실패 횟수를 셉니다.
+
+```bash
+KUBECONFIG=~/.kube/cs-weekly.conf bash scripts/measure-rollout.sh sha-<새 커밋>        # 태그 변경 PR 머지 직후
+KUBECONFIG=~/.kube/cs-weekly.conf bash scripts/measure-rollout.sh sha-<현재 태그> 240  # 설정만 바뀐 배포
+```
+
+**측정 결과 (2026-12-15, 롤백 검증)**
+
+| PR | 내용 | 머지 → 감지 → 완료 | 내려간 Pod | 결과 |
+|---|---|---|---|---|
+| #11 | 태그 `sha-4ddad0b`로 배포 | 09:48:18 → 09:49:45 → 09:50:16 | frontend preStop 없음 | 10초 간격 측정에서 https 502 1회 |
+| #12 | frontend preStop 추가 | 09:54:02 → 09:57:10 → 09:57:41 | frontend preStop 없음(옛 Pod) | 0.5초 간격 384회 중 화면 응답 없음 1회, API 0회 |
+| #13 | **롤백** (`git revert -m 1`, `sha-517b2a3`) | 10:00:21 → 10:01:16 → 10:01:47 | preStop 있음 | 140회 중 **0회** |
+| #14 | Pod 분산 규칙 수정 | 10:05:04 → 10:05:49 → 10:06:19 | preStop 있음 | 388회 중 **0회**, backend·frontend 모두 워커 2대에 1개씩 |
+
+- 머지부터 반영까지 1~3분(저장소 확인 주기 120초 + 최대 60초 지연)
+- 롤링 업데이트 중 실패 원인: frontend에 preStop이 없어 Endpoint·Traefik 라우팅에서 빠지기 전에 nginx가 종료됨 → `lifecycle.preStop.sleep` 5초(PR #12)
+- Pod 몰림 원인: 분산 규칙이 롤링 업데이트 중 옛 ReplicaSet Pod까지 셈 + 권고(ScheduleAnyway) → `matchLabelKeys: [pod-template-hash]`, `DoNotSchedule`, `nodeTaintsPolicy: Honor`(PR #14)
