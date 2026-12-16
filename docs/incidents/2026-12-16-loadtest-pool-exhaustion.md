@@ -14,7 +14,7 @@ k6 로 조회 API 에 부하를 주어 서비스가 어디까지 버티는지 �
 |---|---|
 | 한계 | 초당 반복 약 27회(약 80 req/s)까지 정상, **약 30회(약 90 req/s)에서 붕괴** |
 | 원인 | backend 의 SQLAlchemy 커넥션 풀(Pod 당 최대 15개)이 고갈 → 요청이 30초 대기 후 500 → 스레드 풀이 막혀 `/health` 도 응답 못 함 → liveness 실패 → SIGKILL(exit 137) |
-| CPU·메모리 | 병목 아님 (노드 CPU 6~14%, OOMKilled 아님) |
+| CPU·메모리 | 포화 아님. 붕괴 구간 워커 노드 CPU 최고 58~68%(2 vCPU), backend 컨테이너 최고 0.52~0.59 코어, 메모리 최고 약 270MiB(limit 768Mi), OOMKilled 아님 |
 | 서비스 영향 | 약 15:21 ~ 15:24 실제 사용자 요청도 지연·오류 가능 (팀 채널에 사전·사후 공지) |
 | 알림 | Discord 알림 없음. 장애가 알림 규칙의 지속 시간(`for`)보다 짧았음 (아래 "알림" 절) |
 | 복구 | 사람 개입 없음. 부하가 멈춘 뒤 재시작된 Pod 가 정상화 |
@@ -80,7 +80,21 @@ TimeoutError: QueuePool limit of size 5 overflow 10 reached, connection timed ou
 4. **liveness 실패 → 강제 종료**: liveness 설정은 `timeoutSeconds 3`, `periodSeconds 20`, `failureThreshold 3` 입니다. 실패가 3번 이어지자 kubelet 이 컨테이너를 종료했고, 유예 시간 안에 끝나지 않아 SIGKILL(exit 137, reason `Error`)로 끝났습니다. 이벤트에는 직전에 readiness 실패(`context deadline exceeded`)도 기록되어 있습니다. OOMKilled 가 아니므로 메모리 부족은 아닙니다.
 5. **재시작은 부하를 줄이지 못함**: 재시작 동안 남은 Pod 1개에 요청이 몰립니다. 이번에는 두 Pod 가 약 1분 간격으로 재시작되어 사용 가능 Pod 가 0 이 되지는 않았습니다.
 
-CPU 는 한가했으므로(노드 6~14%), replicas 나 CPU 를 늘리기 전에 **DB 연결을 기다리는 구조**를 먼저 봐야 합니다. replicas 를 늘리면 처리량은 늘 수 있지만 DB 연결 수도 Pod 수 × 15 로 함께 늘어납니다(현재 2 × 15 = 30, DB `max_connections` 100).
+CPU 는 크게 올랐지만 포화되지는 않았습니다(아래 표). 오류 원인은 로그로 확인한 커넥션 풀 대기이므로, replicas 나 CPU 를 늘리기 전에 **DB 연결을 기다리는 구조**를 먼저 봐야 합니다. replicas 를 늘리면 처리량은 늘 수 있지만 DB 연결 수도 Pod 수 × 15 로 함께 늘어납니다(현재 2 × 15 = 30, DB `max_connections` 100).
+
+### 자원 사용 (Prometheus, 15:18~15:25, 1분 rate)
+
+| 대상 | 최고값 | 시각 |
+|---|---|---|
+| worker-1 노드 CPU (`10.0.1.141`, 2 vCPU) | 57.6% | 15:21:00 |
+| worker-2 노드 CPU (`10.0.1.147`, 2 vCPU) | 68.3% | 15:21:30 |
+| backend `5s2dc` CPU | 0.59 코어 | 15:21:00 |
+| backend `4rqg9` CPU | 0.52 코어 | 15:23:30 |
+| backend 메모리 (working set) | 252~269MiB | 15:22~15:23 |
+
+- 최고점이 붕괴 시작(15:21)과 겹칩니다. 노드 CPU 에는 backend 외에 Traefik(TLS 종료)·Calico·모니터링 사용량이 함께 들어 있습니다.
+- uvicorn 워커가 1개(Python 프로세스 1개)라 GIL 때문에 Python 코드 실행은 사실상 1코어까지만 쓸 수 있습니다. 측정값 0.6 코어는 그보다 낮지만, 풀 고갈을 고친 뒤에는 CPU 가 다음 한계가 될 수 있습니다.
+- 참고: load(약 15 req/s) 동안 워커 노드 CPU 는 약 8~9% → 19~22% 로 올랐습니다(Grafana 캡처).
 
 ## 알림
 
@@ -94,6 +108,11 @@ Discord 알림은 오지 않았습니다. Prometheus `ALERTS` 로 확인한 결�
 | 차트 기본 `KubePodNotReady`, `KubeDeploymentReplicasMismatch`, `TargetDown` | 대부분 15분 | — | **pending** 까지만, firing 전에 해소 |
 
 `for` 는 켠 직후 Traefik 재시작 같은 짧은 문제로 알림이 울리지 않게 하는 장치라, 3분짜리 장애에 알림이 없는 것은 규칙대로입니다. 다만 **liveness 실패로 backend 가 재시작되어도 바로 알려 주는 규칙이 없다**는 빈틈이 확인되었습니다.
+
+## Grafana 대시보드를 볼 때 주의
+
+- 대시보드 패널은 `rate(...[5m])` 를 씁니다. 5분 평균이라 **짧은 변화가 완만하게 보이고 최고값이 실제보다 낮게** 나옵니다. load 는 실제 약 15 req/s 였지만, 5분 창의 일부만 시험 구간이라 그래프에는 최고 약 10 req/s 로 보입니다.
+- backend 응답 시간 패널(p50·p95·p99)은 히스토그램 버킷 사이를 선형 보간한 추정값(`histogram_quantile`)이라 k6 측정값과 다를 수 있습니다. k6 는 맥북에서 잰 전체 왕복, 대시보드는 backend 안에서 잰 처리 시간입니다.
 
 ## 개선 후보 (기능 동결 이후라 적용하지 않음)
 
