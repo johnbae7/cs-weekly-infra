@@ -79,7 +79,7 @@ ingress:
   apiRateLimit:
     average: 50      # 초당 평균 허용 요청 수 (측정 한계 약 70 req/s 의 약 70%)
     period: 1s
-    burst: 100       # 순간 허용량 (화면 여러 개를 동시에 열 때)
+    burst: 50        # 순간 허용량. 100 이면 Pod 당 동시 50개로 스레드(40)를 넘음 → 50 (Pod 당 약 25, 측정 한계 약 70 미만)
 
 # 배포 전 마이그레이션 Job (Helm hook: 설치·업그레이드 전에 실행, Argo CD에서는 PreSync)
 # alembic upgrade head → apply_roles(새 테이블 권한). 둘 다 여러 번 실행해도 결과가 같음
