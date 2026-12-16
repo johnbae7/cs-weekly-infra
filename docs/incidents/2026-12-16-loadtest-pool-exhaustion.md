@@ -117,6 +117,32 @@ Discord 알림은 오지 않았습니다. Prometheus `ALERTS` 로 확인한 결�
 - **장애 구간에 앱 지표가 비었습니다(관측 공백).** Grafana 의 "backend(앱이 만든 5xx)" 선은 stress 내내 0 이었고, Traefik 쪽에서만 5xx·499(클라이언트가 먼저 끊음)·503 이 보였습니다. Prometheus 의 backend 수집 대상이 `up=0` 이었기 때문입니다(`4rqg9` 15:21:15~15:22:30, `5s2dc` 15:22:30~15:23:45). backend 의 `/metrics` 도 동기 함수(`def metrics()`)라 `/health` 와 같은 이유로 응답하지 못했고, 그 사이 쌓인 카운터는 프로세스가 강제 종료되며 사라졌습니다. 그래서 **장애를 판단할 때는 앱 밖(Traefik)에서 잰 지표**를 봐야 하며, 개선 후보 1번을 `/metrics` 에도 적용하는 것이 좋습니다. (차트 기본 규칙 `TargetDown` 이 pending 이었던 것도 이 때문입니다.)
 - 대시보드의 Pod 재시작 패널에서 `4rqg9` 가 15:22:30~15:23:00, `5s2dc` 가 15:23:30~15:24:00 에 1회씩 오른 것이 보이고, 준비된 backend 수가 그 사이 1 로 내려갔습니다.
 
+## 대시보드 캡처 (Grafana `cs-weekly-ops`)
+
+패널은 5분 평균(`rate[5m]`)이라 짧은 변화가 완만하게 보입니다(위 "Grafana 대시보드를 볼 때 주의").
+
+**load (15:08 ~ 15:13)** — 요청률이 오르는 동안 5xx 0, 응답 시간 변화 없음, 워커 노드 CPU 약 8~9% → 19~22%
+
+![load 서비스 상태](images/2026-12-16-loadtest/load-service.png)
+![load 자원](images/2026-12-16-loadtest/load-resources.png)
+
+**stress (15:18 ~ 15:25)** — 준비된 backend 가 1 로 내려감, Traefik 499·500·503 증가, 응답 시간 p99 상승
+
+![stress 서비스 상태](images/2026-12-16-loadtest/stress-service.png)
+
+5xx 비율: Traefik(노랑)만 오르고 backend(초록)는 0 — 앱 지표 수집 공백
+
+![stress 5xx 비율](images/2026-12-16-loadtest/stress-5xx.png)
+
+Pod 재시작: `4rqg9` 15:22:30 ~ 15:23:00, `5s2dc` 15:23:30 ~ 15:24:00 에 1회씩
+
+![stress Pod 재시작](images/2026-12-16-loadtest/stress-pod-restart.png)
+
+노드 CPU(5분 평균, 1분 rate 최고값은 위 자원 사용 표)와 노드 메모리(변화 거의 없음)
+
+![stress 노드 CPU](images/2026-12-16-loadtest/stress-node-cpu.png)
+![stress 노드 메모리](images/2026-12-16-loadtest/stress-node-memory.png)
+
 ## 개선 후보 (기능 동결 이후라 적용하지 않음)
 
 | # | 내용 | 담당 | 기대 효과 |
