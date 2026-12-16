@@ -151,7 +151,24 @@ Pod 재시작: `4rqg9` 15:22:30 ~ 15:23:00, `5s2dc` 15:23:30 ~ 15:24:00 에 1회
 | 2 | `pool_timeout` 단축(빨리 실패), `pool_size`·`max_overflow` 를 DB `max_connections` 기준으로 지정 | 풀스택·인프라 | 30초 대기 대신 즉시 오류, 연결 수 예측 가능 |
 | 3 | uvicorn `--limit-concurrency` 로 동시 처리 상한 | 풀스택·인프라 | 한계를 넘는 요청은 503 으로 즉시 거절 |
 | 4 | 재시작 감지 알림 `increase(kube_pod_container_status_restarts_total{namespace="cs-weekly"}[10m]) > 0` 또는 5xx 규칙 `for` 단축 | 인프라 | 짧은 장애도 알림. 알림 빈도와 균형 필요 |
-| 5 | replicas 1 vs 2 에서 같은 부하 비교 | 인프라 | Replica 설정에 따른 성능 변화 분석 |
+| 5 | ~~replicas 1 vs 2 에서 같은 부하 비교~~ 완료 (아래 절) | 인프라 | Replica 설정에 따른 성능 변화 분석 |
+
+## replicas 1 vs 2 비교 (15:48 ~ 16:11)
+
+같은 시나리오(`SCENARIO=ramp`: 1분마다 초당 반복 5회씩 증가, 각 단계 1분 유지)로 backend replicas 만 바꿔 측정했습니다. replicas 변경은 Argo CD selfHeal 때문에 PR 로 했습니다(#29 → 1, #30 → 2).
+
+| | replicas 2 (15:48:59~) | replicas 1 (16:06:40~) |
+|---|---|---|
+| 포화 시작 (사용 VU 가 사전 할당 20개를 넘긴 시점) | **7:38, 초당 약 23회 (약 70 req/s)** | **3:40, 초당 약 13회 (약 40 req/s)** |
+| 그 전 구간 | 초당 20회까지 사용 VU 1~9개, 실패 0 | 초당 10회까지 사용 VU 1~3개, 실패 0 |
+| 끝 | 9:45 실패율 1% 로 중단 → **backend 2개 재시작** (15:58경) | 3:41 `dropped_iterations` 로 중단 → **재시작 없음** |
+| 요청 / 실패 | 21,122 / 213 (1.0%) | 5,450 / 0 |
+
+- **replicas 를 2배로 늘리자 포화 시점의 부하가 약 1.7배(13 → 23회/초)** 가 되었습니다. 2배가 안 되는 이유는 이 데이터로 확정하지 못했습니다. 후보는 같은 DB(맥북, Tailscale 경유)를 함께 쓰는 것과, 노드 CPU 를 Traefik 등과 나눠 쓰는 것입니다.
+- 앞의 stress 시험(단계 1분, 유지 없이 상승)에서는 약 30회/초에서 무너졌습니다. ramp 는 단계마다 1분씩 유지해 대기열이 쌓일 시간이 있어 더 낮게 나온 것으로 보입니다(추정).
+- replicas 1 동안(16:04:44 ~ 16:11:29, 약 6분 45초)은 backend 이중화가 없었습니다.
+
+**시험 방법에서 배운 점**: 첫 시도(replicas 2)는 p95·실패율 임계값에 `abortOnFail` 을 걸었지만, k6 임계값은 시험 시작부터의 누적값이라 앞 8분의 정상 요청에 묻혀 포화 후 약 1분 30초 뒤에야 멈췄고, 그 사이 Pod 가 다시 재시작되었습니다. 그래서 replicas 1 시험부터는 누적에 묻히지 않는 `dropped_iterations`(보내지 못한 반복 1건)를 중단 조건으로 바꾸고 `maxVUs` 를 30 으로 낮췄습니다. 두 시험의 비교 기준은 같은 신호(사용 VU 가 사전 할당 20개를 넘긴 시점)를 로그에서 읽어 맞췄습니다.
 
 ## 시험 계정
 
@@ -172,6 +189,7 @@ set -a && source ~/.config/cs-weekly/k6.env && set +a
 k6 run -e SCENARIO=smoke  loadtest/read-api.js   # 스크립트 확인
 k6 run -e SCENARIO=load   loadtest/read-api.js   # 평균 부하
 k6 run -e SCENARIO=stress loadtest/read-api.js   # 한계 찾기 (서비스 영향 있음, 팀 공지 후)
+k6 run -e SCENARIO=ramp   loadtest/read-api.js   # 비교용, 포화가 시작되면 스스로 멈춤
 
 # 시험 뒤 확인
 export KUBECONFIG=~/.kube/cs-weekly.conf
