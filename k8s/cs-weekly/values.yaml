@@ -33,7 +33,7 @@ config:
   GOOGLE_ALLOWED_DOMAINS: ""
 
 backend:
-  replicas: 1                    # 임시: 부하 시험 replicas 1 vs 2 비교(12/16). 시험 직후 2로 되돌림
+  replicas: 2
   port: 8000
   resources:
     requests: { cpu: 100m, memory: 256Mi }
