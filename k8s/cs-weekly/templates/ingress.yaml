@@ -23,6 +23,30 @@ spec:
     period: {{ $ing.authRateLimit.period }}
     burst: {{ $ing.authRateLimit.burst }}
     # 기준 IP: Traefik 이 직접 받은 접속 주소(hostPort, SNAT 없음). 클라이언트가 보낸 X-Forwarded-For 는 쓰지 않음
+{{- $api := $ing.apiRateLimit | default dict }}
+{{- $apiLimit := gt (int ($api.average | default 0)) 0 }}
+{{- if $apiLimit }}
+---
+# /api 전체 요청 제한. requestHost: 같은 호스트(cs.1pk.kr)로 온 요청을 하나로 묶어 셈 = 사실상 전체 합계
+# (Redis 를 쓰지 않으면 Traefik 인스턴스마다 따로 셈. 지금 Traefik 은 1개)
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: api-ratelimit
+  labels:
+    {{- include "cs-weekly.labels" . | nindent 4 }}
+  annotations:
+    # Argo CD 는 사용자 정의 리소스(Middleware)를 Ingress 보다 늦게 적용하므로 먼저 만들게 함.
+    # 없는 미들웨어를 가리키는 라우터는 Traefik 이 쓰지 않아 /api 가 잠시 화면(frontend)으로 갈 수 있음
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  rateLimit:
+    average: {{ $api.average }}
+    period: {{ $api.period }}
+    burst: {{ $api.burst }}
+    sourceCriterion:
+      requestHost: true
+{{- end }}
 {{- if $ing.tls.redirect }}
 ---
 # http → https 이동. 인증서 발급·갱신 경로(/.well-known/acme-challenge/...)는 cert-manager 가 만드는
@@ -93,14 +117,47 @@ spec:
     - host: {{ $ing.host | quote }}
       http:
         paths:
+          {{- if or $redirect (not $apiLimit) }}
           - path: /api
             pathType: Prefix
             backend:
               service: { name: backend, port: { name: http } }
+          {{- end }}
           - path: /
             pathType: Prefix
             backend:
               service: { name: frontend, port: { name: http } }
+{{- if and (not $redirect) $apiLimit }}
+---
+# /api: 전체 요청 제한을 더함. 규칙이 / 보다 길어 Traefik 이 먼저 적용
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cs-weekly-api{{ $v.suffix }}
+  labels:
+    {{- include "cs-weekly.labels" $ | nindent 4 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: {{ $v.ep }}
+    {{- if $v.tls }}
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    {{- end }}
+    traefik.ingress.kubernetes.io/router.middlewares: {{ $ns }}-body-limit@kubernetescrd,{{ $ns }}-api-ratelimit@kubernetescrd{{ if $hsts }},{{ $ns }}-hsts@kubernetescrd{{ end }}
+spec:
+  ingressClassName: {{ $ing.className }}
+  {{- if $v.tls }}
+  tls:
+    - hosts: [{{ $ing.host | quote }}]
+      secretName: {{ $ing.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ $ing.host | quote }}
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service: { name: backend, port: { name: http } }
+{{- end }}
 {{- if not $redirect }}
 ---
 # 인증 경로만 요청 제한을 더함. Traefik 은 규칙이 긴(구체적인) 라우터를 먼저 적용
@@ -115,7 +172,7 @@ metadata:
     {{- if $v.tls }}
     traefik.ingress.kubernetes.io/router.tls: "true"
     {{- end }}
-    traefik.ingress.kubernetes.io/router.middlewares: {{ $ns }}-body-limit@kubernetescrd,{{ $ns }}-auth-ratelimit@kubernetescrd{{ if $hsts }},{{ $ns }}-hsts@kubernetescrd{{ end }}
+    traefik.ingress.kubernetes.io/router.middlewares: {{ $ns }}-body-limit@kubernetescrd,{{ $ns }}-auth-ratelimit@kubernetescrd{{ if $apiLimit }},{{ $ns }}-api-ratelimit@kubernetescrd{{ end }}{{ if $hsts }},{{ $ns }}-hsts@kubernetescrd{{ end }}
 spec:
   ingressClassName: {{ $ing.className }}
   {{- if $v.tls }}

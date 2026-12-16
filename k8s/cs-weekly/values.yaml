@@ -73,6 +73,13 @@ ingress:
     - /api/auth/login          # /api/auth/login/verify(2단계 인증 코드)도 포함(접두사)
     - /api/auth/signup
     - /api/auth/password/forgot
+  # /api 전체 요청 제한(부하 차단, load shedding). IP별이 아니라 전체 합계(Traefik 1개가 셈)
+  # 근거: 부하 시험(2026-12-16)에서 replicas 2 가 약 70 req/s 부터 포화 → 커넥션 풀 고갈로 API 전체 중단.
+  # 넘는 요청은 backend 에 닿기 전에 거절해 이미 받은 요청을 지킴. 0 이면 끔
+  apiRateLimit:
+    average: 50      # 초당 평균 허용 요청 수 (측정 한계 약 70 req/s 의 약 70%)
+    period: 1s
+    burst: 100       # 순간 허용량 (화면 여러 개를 동시에 열 때)
 
 # 배포 전 마이그레이션 Job (Helm hook: 설치·업그레이드 전에 실행, Argo CD에서는 PreSync)
 # alembic upgrade head → apply_roles(새 테이블 권한). 둘 다 여러 번 실행해도 결과가 같음
