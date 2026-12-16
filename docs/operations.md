@@ -32,6 +32,22 @@ aws ec2 describe-security-group-rules \
 
 평일 09~18시만 켜고 나머지 시간은 중지합니다. 중지 중에도 EBS 볼륨과 EIP 요금은 나갑니다(하루 약 $0.4).
 
+**스크립트로 켜고 끄기 (권장)**: 아래 수동 절차를 순서대로 자동화한 `scripts/cluster.sh`를 DB 장비에서 실행합니다(`aws login` 상태).
+
+```bash
+bash scripts/cluster.sh up      # DB 컨테이너 → Tailscale → 잠자기 방지 → 인스턴스 시작 → SSM 터널 → 노드·앱 Ready·외부 접속 200 대기
+bash scripts/cluster.sh down    # 인스턴스 중지 → port-forward·SSM 터널 종료 → 잠자기 방지 해제 → DB 컨테이너 중지 → Tailscale 끊기
+bash scripts/cluster.sh status  # 현재 상태만 출력 (아무것도 바꾸지 않음)
+bash scripts/cluster.sh tunnel  # 유휴 60분이 지나 끊긴 SSM 터널만 다시 열기
+```
+
+- 여러 번 실행해도 됩니다. 이미 켜져(꺼져) 있는 것은 건너뜁니다(`down` 2026-12-15, `up` 2026-12-16 확인).
+- DB가 healthy가 아니거나 Tailscale이 연결되지 않으면 인스턴스를 켜지 않고 멈춥니다.
+- 인스턴스는 태그 `Project=cs-weekly`로 찾으므로 ID를 적지 않아도 됩니다.
+- 스크립트 안에서 정한 `KUBECONFIG`는 실행한 터미널에 남지 않습니다. 새 터미널에서 kubectl을 쓰기 전에 `export KUBECONFIG=~/.kube/cs-weekly.conf`를 실행합니다(안 하면 `localhost:8080 ... refused`).
+
+아래는 스크립트가 하는 일을 손으로 할 때의 절차입니다.
+
 ```bash
 # 켜기 (컨트롤 플레인 → 워커 순서 권장. 한 번에 켜도 1~2분 뒤 복구됨)
 aws ec2 start-instances --instance-ids <control-plane ID> <worker-1 ID> <worker-2 ID>
