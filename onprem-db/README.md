@@ -98,6 +98,33 @@ docker exec -i cs-weekly-db pg_restore -U postgres -d cs_weekly --clean --if-exi
 
 복원 뒤 앱 저장소에서 `python -m scripts.apply_roles`로 cs_app 권한을 다시 맞춥니다.
 
+### 복원 시험 기록 (2026-12-16)
+
+운영 DB 를 건드리지 않고, 같은 컨테이너의 **시험용 DB** 에 복원해 운영 DB 와 비교한 뒤 지웠습니다. 장비의 로컬 파일이 없어진 상황을 가정해 **S3 사본**으로 복원했습니다.
+
+```bash
+bash onprem-db/backup.sh                                   # 16:42 KST, cs_weekly-20261216T074224Z.dump (1.8MB)
+aws s3 cp s3://cs-weekly-db-backup-<계정ID>/cs_weekly-20261216T074224Z.dump ./   # cmp 로 로컬 파일과 같음 확인
+docker exec cs-weekly-db psql -U postgres -c "create database cs_weekly_restore_test"
+docker exec -i cs-weekly-db pg_restore -U postgres -d cs_weekly_restore_test --no-owner --no-acl --exit-on-error < cs_weekly-20261216T074224Z.dump
+# 비교 뒤
+docker exec cs-weekly-db psql -U postgres -c "drop database cs_weekly_restore_test"
+```
+
+| 확인 | 결과 |
+|---|---|
+| 백업 (덤프 + S3 업로드) | 약 2초 |
+| S3 사본 | 로컬 파일과 바이트 단위로 같음 (`cmp`) |
+| 복원 시간 | **0.45초** (오류 없음, `--exit-on-error`) |
+| 테이블 11개 행 수 | 모두 같음 (consults 73,212 · security_events 2,040 · uploads 97 · reports 64 · users 6 · issues 4 · alembic_version 1, 나머지 0) |
+| 내용 | reports · users · uploads · consults 전체 행의 MD5 가 운영 DB 와 같음 |
+| 스키마 | 마이그레이션 버전 `0009`, 인덱스 28개, 외래 키 21개 모두 같음 |
+| 정리 | 시험용 DB 삭제, 내려받은 파일 삭제 |
+
+- 시험용 DB 에는 `--no-owner --no-acl` 로 복원해 계정·권한은 확인하지 않았습니다. 실제 장애 복원은 위 순서(계정 `globals` → `--role=cs_owner` → `apply_roles`)를 따릅니다.
+- **RPO(복구 시점 목표)**: 백업을 사람이 스크립트로 실행하므로, 마지막 백업 이후의 변경은 잃습니다. 되돌릴 수 없는 작업 전에는 반드시 백업합니다.
+- **RTO(복구 시간 목표)**: 이 데이터 양(덤프 약 1.8MB)에서는 복원 자체가 1초 미만이고, 실제 복구 시간은 장비 준비·Tailscale 연결·계정 복원 같은 절차 시간이 대부분입니다(6절).
+
 ## 6. 장비 이전 (인계)
 
 1. 공지 → backend를 0개로(`kubectl scale deploy backend --replicas=0`) — 덤프 중 새 쓰기 방지
