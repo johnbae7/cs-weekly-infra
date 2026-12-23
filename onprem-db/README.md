@@ -1,6 +1,6 @@
 # 온프레미스 DB (PostgreSQL 18)
 
-앱 DB를 AWS(RDS) 대신 **온프레미스 장비**(인프라 담당 맥북)에 둡니다. 발표(12/28)까지 운영하고 발표 뒤 삭제합니다(장비 이전·인계 없음).
+앱 DB를 AWS(RDS) 대신 **온프레미스 장비**(인프라 담당 맥북)에 둡니다. 발표(12/28)까지 운영하고 발표 뒤 삭제합니다.
 클러스터 노드와는 **Tailscale**(WireGuard 기반 메시 VPN)로 연결합니다. 결정 이유는 [ADR 0001](../docs/adr/0001-onprem-db.md)·[0002](../docs/adr/0002-tailscale.md), 운영 요약은 `docs/operations.md` 10절.
 
 ```
@@ -42,7 +42,7 @@ tailscale serve status                              # tcp://<tailnet 주소>:543
 
 `init/01-cs-weekly.sh`는 **데이터 볼륨이 비어 있을 때 한 번만** 실행됩니다(cs_owner, cs_weekly). 접속 규칙은 `compose.yaml`의 `hba_file`로 저장소의 `pg_hba.conf`를 직접 쓰므로, 규칙을 바꾸면 `docker compose restart`만 하면 됩니다.
 
-**인증서 갱신**: 만료(1년) 전에 같은 명령으로 다시 만들고 `docker compose restart`. `require` 방식이라 앱 쪽 변경은 없습니다. 장비 이전 때는 새 장비에서 새로 만들면 됩니다(백업 대상 아님).
+**인증서 갱신**: 만료(1년) 전에 같은 명령으로 다시 만들고 `docker compose restart`. `require` 방식이라 앱 쪽 변경은 없습니다.
 
 ## 2. 확인 (2026-12-07 결과)
 
@@ -113,7 +113,7 @@ bash onprem-db/backup.sh
 | 장비 `~/cs-weekly-db-backups/` | 7일(스크립트가 정리) | 파일 권한 600, 디스크 암호화 |
 | S3 `cs-weekly-db-backup-<계정ID>` (`terraform/main/backup.tf`) | **30일 뒤 자동 삭제**(이전 버전 7일) | SSE-S3 암호화, 퍼블릭 차단, 버전 관리 |
 
-- 되돌릴 수 없는 작업(`purge_pii` 첫 실행, 마이그레이션, 장비 이전) **전에는 반드시** 백업합니다.
+- 되돌릴 수 없는 작업(`purge_pii` 첫 실행, 마이그레이션) **전에는 반드시** 백업합니다.
 - `globals-*.sql`에는 계정 비밀번호 **해시**가 들어 있습니다. 메신저·공유 드라이브에 올리지 않습니다.
 
 ## 5. 복원
@@ -151,21 +151,9 @@ docker exec cs-weekly-db psql -U postgres -c "drop database cs_weekly_restore_te
 
 - 시험용 DB 에는 `--no-owner --no-acl` 로 복원해 계정·권한은 확인하지 않았습니다. 실제 장애 복원은 위 순서(계정 `globals` → `--role=cs_owner` → `apply_roles`)를 따릅니다.
 - **RPO(복구 시점 목표)**: 백업을 사람이 스크립트로 실행하므로, 마지막 백업 이후의 변경은 잃습니다. 되돌릴 수 없는 작업 전에는 반드시 백업합니다.
-- **RTO(복구 시간 목표)**: 이 데이터 양(덤프 약 1.8MB)에서는 복원 자체가 1초 미만이고, 실제 복구 시간은 장비 준비·Tailscale 연결·계정 복원 같은 절차 시간이 대부분입니다(6절).
+- **RTO(복구 시간 목표)**: 이 데이터 양(덤프 약 1.8MB)에서는 복원 자체가 1초 미만이고, 실제 복구 시간은 장비 준비·Tailscale 연결·계정 복원 같은 절차 시간이 대부분입니다.
 
-## 6. 장비 이전 (인계)
-
-> 2026-12-22 결정으로 이번 과정에서는 장비를 옮기지 않습니다. 장비를 바꿔야 할 때를 위한 절차로 남겨 둡니다.
-
-1. 공지 → backend를 0개로(`kubectl scale deploy backend --replicas=0`) — 덤프 중 새 쓰기 방지
-2. 기존 장비에서 `backup.sh`
-3. 새 장비: 1절 구축(**`.env`는 기존 값을 안전하게 옮겨 같은 비밀번호 사용** → Secret 변경 불필요) → S3에서 받은 파일로 5절 복원
-4. 새 장비에 Tailscale `tag:db`, 이름 `cs-weekly-db`(기존 장비 이름은 먼저 바꾸거나 기기 삭제)
-5. 검증: 테이블별 행 수, `alembic current`, `apply_roles`
-6. 클러스터 Secret의 DB 주소를 새 장비의 tailnet 주소로 바꾸고 backend를 다시 2개로
-7. 기존 장비는 며칠 롤백용으로 둔 뒤 7절로 정리
-
-## 7. 삭제 (교육 종료 뒤 또는 장비 이전 뒤)
+## 6. 삭제 (발표 뒤)
 
 ```bash
 tailscale serve --tcp 5432 off
