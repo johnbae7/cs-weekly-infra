@@ -1,6 +1,6 @@
 # ADR 0001. 배포 DB를 RDS 대신 온프레미스 PostgreSQL로 둔다
 
-- 상태: 채택
+- 상태: 채택 (2026-12-22 갱신: 인계하지 않음. 발표까지 맥북에서 운영하고 발표 뒤 삭제. 아래 인계 관련 내용은 결정 당시 계획)
 - 날짜: 2026-12-07 (앱 담당 동의: 앱 저장소 PR #5)
 - 관련: [ADR 0002](0002-tailscale.md), [`onprem-db/README.md`](../../onprem-db/README.md), [`docs/operations.md`](../operations.md) 10절
 

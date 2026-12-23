@@ -24,7 +24,7 @@ AWS 서울 리전에 kubeadm 클러스터(컨트롤 플레인 1 + 워커 2)를 �
 | Kubernetes | v1.37 (kubeadm), containerd 2.x, Calico(VXLAN, Pod 대역 `192.168.0.0/16`) |
 | 네트워크 | VPC `10.0.0.0/16`, 퍼블릭 서브넷(NAT 없음), RDS용 DB 서브넷 2개, Ingress용 고정 IP(EIP). 외부에 열린 포트는 80 하나(443은 HTTPS 전환 때) |
 | 노드 접속 | SSM Session Manager (22·6443 포트 열지 않음, 키 페어 없음) |
-| DB | **온프레미스** PostgreSQL 18(DB 장비: 맥북 → 인계 때 Linux 노트북). 클러스터와는 Tailscale로 연결, 백업은 S3 |
+| DB | **온프레미스** PostgreSQL 18(DB 장비: 인프라 담당 맥북, 발표까지 운영하고 발표 뒤 삭제). 클러스터와는 Tailscale로 연결, 백업은 S3 |
 
 ## 폴더
 

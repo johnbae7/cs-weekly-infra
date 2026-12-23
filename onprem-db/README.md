@@ -1,6 +1,6 @@
 # 온프레미스 DB (PostgreSQL 18)
 
-앱 DB를 AWS(RDS) 대신 **온프레미스 장비**(지금은 인프라 담당 맥북, 인계 후 보안 담당 Linux 노트북)에 둡니다.
+앱 DB를 AWS(RDS) 대신 **온프레미스 장비**(인프라 담당 맥북)에 둡니다. 발표(12/28)까지 운영하고 발표 뒤 삭제합니다(장비 이전·인계 없음).
 클러스터 노드와는 **Tailscale**(WireGuard 기반 메시 VPN)로 연결합니다. 결정 이유는 [ADR 0001](../docs/adr/0001-onprem-db.md)·[0002](../docs/adr/0002-tailscale.md), 운영 요약은 `docs/operations.md` 10절.
 
 ```
@@ -66,6 +66,34 @@ docker exec cs-weekly-db sh -c 'PGPASSWORD="$CS_OWNER_PASSWORD" psql "host=127.0
 
 클러스터에서 확인(워커마다 Pod 하나씩, 비밀번호는 임시 Secret): `docs/operations.md` 10절.
 
+### 재검증 기록 (2026-12-23, 보안 점검 V-06)
+
+12/8 시험은 DB 컨테이너 안 `127.0.0.1`에서 한 것이라, 운영 경로(클러스터 Pod → Tailscale → DB)의 평문 거부와 저장된 비밀번호 형식은 기록이 없었습니다. 운영 중인 클러스터·DB에서 다시 확인했습니다. 비밀번호·해시 전체는 출력하지 않았습니다.
+
+| # | 확인 | 방법 | 결과 |
+|---|---|---|---|
+| ① | 운영 backend 세션이 모두 TLS | `pg_stat_activity` + `pg_stat_ssl` (네트워크 접속만) | `cs_app` 2개 모두 `ssl = t`, `TLSv1.3`, `TLS_AES_256_GCM_SHA384` |
+| | 서버 설정 | `SHOW` | `ssl = on`, `ssl_min_protocol_version = TLSv1.2`, `password_encryption = scram-sha-256` |
+| | 적용 중인 `pg_hba.conf` | `pg_hba_file_rules` | 10줄 `local all all trust` / 14줄 `hostssl cs_weekly cs_owner,cs_app scram-sha-256` / 17줄 `host all all reject` |
+| ② | 저장된 비밀번호 형식 | `left(pg_authid.rolpassword, 14)` | `cs_owner`·`cs_app` 모두 `SCRAM-SHA-256$` |
+| 대조 | 경로·TLS 정상 | 클러스터 임시 Pod, `cs_app` + `require`, 비밀번호 없음 | `fe_sendauth: no password supplied` (허용 규칙 통과, 비밀번호 단계까지 감) |
+| ③ | 클러스터에서 평문 접속 거부 | 같은 Pod, `cs_app` + `disable` | `pg_hba.conf rejects connection for host "172.20.0.1", user "cs_app", database "cs_weekly", no encryption` |
+| ④ | 슈퍼유저 네트워크 접속 거부 | 같은 Pod, `postgres` + `require` | `pg_hba.conf rejects connection for host "172.20.0.1", user "postgres", database "cs_weekly", SSL encryption` |
+| 추가 | API 문서 비공개 | 클러스터 안에서 `http://backend:8000/…` 직접 호출 | `/docs`·`/redoc`·`/openapi.json` 모두 404 (`API_DOCS_ENABLED=false`) |
+
+```bash
+# ③·④ + 대조: 비밀번호를 넘기지 않음 (pg_hba.conf 거부는 인증 전에 일어남)
+kubectl run v06-check --rm -i --restart=Never --image=postgres:18 --env=PGCONNECT_TIMEOUT=5 -- sh -c '
+H=<DB 장비 tailnet 주소>
+psql "host=$H dbname=cs_weekly user=cs_app sslmode=require"   -c "select 1" 2>&1   # 대조
+psql "host=$H dbname=cs_weekly user=cs_app sslmode=disable"   -c "select 1" 2>&1   # ③
+psql "host=$H dbname=cs_weekly user=postgres sslmode=require" -c "select 1" 2>&1   # ④'
+```
+
+- 대조 줄이 시간 초과(`timeout expired`)면 거부가 아니라 경로 문제(Tailscale·Calico)이므로 ③·④를 증거로 쓰지 않습니다.
+- `client_addr`·거부 메시지의 주소가 Pod IP가 아니라 `172.20.0.1`인 것은 Docker Desktop이 컨테이너 앞에서 출발지 주소를 바꾸기 때문입니다. 그래서 출발지 제한은 `pg_hba.conf`가 아니라 Tailscale 정책(`tag:k8s` → `tag:db` tcp 5432)이 맡습니다.
+- 남은 한계: `sslmode=require`는 서버 인증서를 검증하지 않습니다(`verify-full` 미적용).
+
 ## 3. 켜는 순서·끄는 순서
 
 - **켤 때**: DB 장비에서 Docker 실행 확인 → **Tailscale Connect** → 클러스터 인스턴스 시작
@@ -126,6 +154,8 @@ docker exec cs-weekly-db psql -U postgres -c "drop database cs_weekly_restore_te
 - **RTO(복구 시간 목표)**: 이 데이터 양(덤프 약 1.8MB)에서는 복원 자체가 1초 미만이고, 실제 복구 시간은 장비 준비·Tailscale 연결·계정 복원 같은 절차 시간이 대부분입니다(6절).
 
 ## 6. 장비 이전 (인계)
+
+> 2026-12-22 결정으로 이번 과정에서는 장비를 옮기지 않습니다. 장비를 바꿔야 할 때를 위한 절차로 남겨 둡니다.
 
 1. 공지 → backend를 0개로(`kubectl scale deploy backend --replicas=0`) — 덤프 중 새 쓰기 방지
 2. 기존 장비에서 `backup.sh`
