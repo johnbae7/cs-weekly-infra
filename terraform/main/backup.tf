@@ -1,5 +1,5 @@
 # 온프레미스 DB(PostgreSQL) 백업 보관용 S3 버킷
-# - DB 장비(노트북)에서 pg_dump 한 파일을 올립니다(onprem-db/backup.sh). 장비 분실·고장 대비, 인계 때 새 장비가 여기서 받음
+# - DB 장비(노트북)에서 pg_dump 한 파일을 올립니다(onprem-db/backup.sh). 장비 분실·고장 대비
 # - 업로드는 운영자의 aws login 자격 증명으로 합니다(장기 액세스 키 없음)
 # - 30일이 지난 백업은 자동 삭제(개인정보 보관 기간 30일과 맞춤)
 # - 객체가 남아 있으면 terraform destroy 가 버킷을 지우지 않습니다(force_destroy = false). 정리 순서는 operations.md 9절

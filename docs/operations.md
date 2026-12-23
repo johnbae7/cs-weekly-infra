@@ -1,4 +1,4 @@
-# 운영 문서 (인계용)
+# 운영 문서
 
 클러스터를 켜고 끄는 방법, 접속, 보안 관련 승인 기준, 확인 기록, 배포·HTTPS 계획을 모았습니다.
 구성 요약은 [README](../README.md), 앱과 맞춘 값은 앱 저장소 [`docs/contract.md`](https://github.com/johnbae7/cs-weekly/blob/main/docs/contract.md)를 봅니다.
@@ -259,7 +259,7 @@ docker exec cs-weekly-db psql -U cs_owner -d cs_weekly -c \
 3. `cd terraform/main && terraform destroy`
 4. 상태 버킷 비우기(버전 관리를 켜 두어서 **모든 버전**까지 지워야 함)
 5. `cd terraform/bootstrap && terraform destroy`
-6. 온프레미스 DB 장비 정리(`onprem-db/README.md` 7절: serve 해제, 컨테이너·볼륨·`.env`·로컬 백업 삭제), Tailscale 기기 삭제와 tailnet 정리
+6. 온프레미스 DB 장비 정리(`onprem-db/README.md` 6절: serve 해제, 컨테이너·볼륨·`.env`·로컬 백업 삭제), Tailscale 기기 삭제와 tailnet 정리
 7. 콘솔에서 남은 자원 확인(Tag Editor `Project=cs-weekly`, Billing)
 
 ## 10. 온프레미스 DB (Tailscale 연결)
@@ -273,14 +273,14 @@ backend Pod → 워커 노드(tag:k8s) ══ Tailscale(WireGuard) ══▶ DB 
 
 | 항목 | 값 |
 |---|---|
-| DB 장비 | 인프라 담당 맥북(`cs-weekly-db`) → 인계 때 보안 담당 Linux 노트북으로 이전 예정 |
-| 디스크 암호화 | macOS **FileVault 켜짐**(2026-12-07 확인). 이전할 장비도 디스크 암호화(LUKS 등) 필요 |
+| DB 장비 | 인프라 담당 맥북(`cs-weekly-db`). 발표(12/28)까지 운영하고 발표 뒤 삭제 |
+| 디스크 암호화 | macOS **FileVault 켜짐**(2026-12-07 확인) |
 | 방화벽 | macOS 방화벽 켜짐. DB 포트는 `127.0.0.1`에만 바인딩, tailnet은 `tailscale serve`로만 노출 |
 | 접근 정책 | [`tailscale/policy.hujson`](../tailscale/policy.hujson): `tag:k8s` → `tag:db` tcp 5432만, 저장할 때 자동 시험 |
 | 앱 연결 | `DATABASE_URL`·`MIGRATION_DATABASE_URL` 호스트 = DB 장비 tailnet 주소, **`sslmode=require`** |
-| DB TLS (2026-12-08) | PostgreSQL `ssl=on`(자체 서명, TLS 1.2 이상), `pg_hba.conf`는 `hostssl`만 허용 → **평문 접속 거부**. Tailscale 구간 암호화에 더해 DB 연결 자체도 암호화(보안 담당 의견). `tailscale serve --tcp`는 TCP를 그대로 넘기므로 Pod ↔ PostgreSQL 끝까지 TLS. `require`는 인증서를 검증하지 않음 → `verify-full`은 4주차 검토 |
+| DB TLS (2026-12-08) | PostgreSQL `ssl=on`(자체 서명, TLS 1.2 이상), `pg_hba.conf`는 `hostssl`만 허용 → **평문 접속 거부**. Tailscale 구간 암호화에 더해 DB 연결 자체도 암호화(보안 담당 의견). `tailscale serve --tcp`는 TCP를 그대로 넘기므로 Pod ↔ PostgreSQL 끝까지 TLS. `require`는 인증서를 검증하지 않음 → `verify-full`은 4주차 검토. **클러스터 경로 재검증 2026-12-23**(평문·슈퍼유저 거부, SCRAM 저장 확인, `onprem-db/README.md` 2절) |
 | 백업 | `onprem-db/backup.sh`: `pg_dump -Fc` + `pg_dumpall --globals-only` → 장비 `~/cs-weekly-db-backups`(7일) + **S3 `cs-weekly-db-backup-<계정ID>`**(SSE-S3, 퍼블릭 차단, **30일 뒤 자동 삭제**) |
-| 교육 종료 뒤 삭제 | 장비: `onprem-db/README.md` 7절, S3: 9절 2번 |
+| 교육 종료 뒤 삭제 | 장비: `onprem-db/README.md` 6절, S3: 9절 2번 |
 
 **개인정보 보관 기간과 백업**
 

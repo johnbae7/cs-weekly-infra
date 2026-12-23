@@ -1,4 +1,4 @@
-# 온프레미스 DB (PostgreSQL 18) — DB 장비(맥북 → 인계 후 Linux 노트북)에서 실행
+# 온프레미스 DB (PostgreSQL 18) — DB 장비(인프라 담당 맥북)에서 실행. 발표 뒤 삭제
 #
 # 접속 경로: 클러스터 노드(tag:k8s) ══ Tailscale ══▶ 이 장비의 tailnet 주소:5432
 #            → tailscale serve 가 127.0.0.1:5432 로 넘김 → 이 컨테이너
