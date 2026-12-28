@@ -16,7 +16,7 @@ backend Pod → 워커 노드(tag:k8s) ══ Tailscale ══▶ DB 장비(tag:
 | 접속 허용 | `pg_hba.conf`(저장소 파일을 그대로 사용): 네트워크로는 **TLS 접속(`hostssl`)**만, `cs_weekly`에 `cs_owner`·`cs_app`만 SCRAM 비밀번호, 나머지(평문 접속, 슈퍼유저) 거부 |
 | 노출 | 포트는 `127.0.0.1:5432`에만. tailnet에는 `tailscale serve`로만(같은 와이파이의 다른 기기에서는 안 보임) |
 | 접근 정책 | `tailscale/policy.hujson`: `tag:k8s` → `tag:db` 5432만 |
-| TLS | **켬**(자체 서명 인증서, TLS 1.2 이상). 앱은 `sslmode=require`. Tailscale 구간 암호화에 더해 DB 연결 자체도 암호화(보안 담당 의견, 2026-12-08). `require`는 서버 인증서를 검증하지 않음 → `verify-full`은 4주차 검토 |
+| TLS | **켬**(자체 서명 인증서, TLS 1.2 이상). 앱은 `sslmode=require`. Tailscale 구간 암호화에 더해 DB 연결 자체도 암호화(보안 담당 의견, 2026-12-08). `require`는 서버 인증서를 검증하지 않음 → `verify-full`은 적용하지 않음 |
 
 ## 1. 처음 구축
 
@@ -162,4 +162,4 @@ rm -f onprem-db/.env
 rm -rf ~/cs-weekly-db-backups
 ```
 
-그다음 Tailscale 관리 콘솔에서 기기 삭제. S3 백업 버킷은 `terraform destroy` 정리 순서에 따릅니다(`docs/operations.md` 9절).
+그다음 Tailscale 관리 콘솔에서 기기 삭제. S3 백업 버킷은 2026-12-28에 삭제했습니다(`docs/operations.md` 9절). 그래서 이 절차를 실행하면 데이터를 복원할 수 없습니다.
