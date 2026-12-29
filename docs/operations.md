@@ -281,7 +281,8 @@ docker exec cs-weekly-db psql -U cs_owner -d cs_weekly -c \
 | 상태 버킷 | 객체 버전·삭제 표시 35개 삭제 뒤 버킷 삭제 |
 | 남은 자원 조회 | EC2 `terminated`, EBS·EIP·프로젝트 VPC·S3·노드 IAM 역할 없음. 계정에서 조회한 17개 리전에 EC2·EBS·EIP·NAT·ELB·RDS·EKS·ElastiCache 없음 |
 | Discord 웹훅, Tailscale 워커 2대 | 삭제 |
-| 온프레미스 DB, Tailscale DB 장비 | 아직 남음(데이터가 더 필요한지 확인한 뒤 삭제) |
+| 온프레미스 DB (2026-12-29) | 데이터가 더 필요 없는 것을 확인한 뒤 컨테이너·볼륨, 로컬 백업, `.env`, 서버 인증서·키 삭제 |
+| Tailscale DB 장비 (2026-12-29) | `serve` 설정 삭제, 로그아웃, 콘솔에서 기기 삭제 |
 
 ## 10. 온프레미스 DB (Tailscale 연결)
 
