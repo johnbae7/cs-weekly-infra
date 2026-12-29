@@ -1,6 +1,6 @@
 # 온프레미스 DB (PostgreSQL 18)
 
-앱 DB를 AWS(RDS) 대신 **온프레미스 장비**(인프라 담당 맥북)에 둡니다. 발표(12/28)까지 운영하고 발표 뒤 삭제합니다.
+앱 DB를 AWS(RDS) 대신 **온프레미스 장비**(인프라 담당 맥북)에 둡니다. 발표(2026-12-28)까지 운영했고 2026-12-29에 데이터를 삭제했습니다.
 클러스터 노드와는 **Tailscale**(WireGuard 기반 메시 VPN)로 연결합니다. 결정 이유는 [ADR 0001](../docs/adr/0001-onprem-db.md)·[0002](../docs/adr/0002-tailscale.md), 운영 요약은 `docs/operations.md` 10절.
 
 ```
@@ -16,7 +16,7 @@ backend Pod → 워커 노드(tag:k8s) ══ Tailscale ══▶ DB 장비(tag:
 | 접속 허용 | `pg_hba.conf`(저장소 파일을 그대로 사용): 네트워크로는 **TLS 접속(`hostssl`)**만, `cs_weekly`에 `cs_owner`·`cs_app`만 SCRAM 비밀번호, 나머지(평문 접속, 슈퍼유저) 거부 |
 | 노출 | 포트는 `127.0.0.1:5432`에만. tailnet에는 `tailscale serve`로만(같은 와이파이의 다른 기기에서는 안 보임) |
 | 접근 정책 | `tailscale/policy.hujson`: `tag:k8s` → `tag:db` 5432만 |
-| TLS | **켬**(자체 서명 인증서, TLS 1.2 이상). 앱은 `sslmode=require`. Tailscale 구간 암호화에 더해 DB 연결 자체도 암호화(보안 담당 의견, 2026-12-08). `require`는 서버 인증서를 검증하지 않음 → `verify-full`은 4주차 검토 |
+| TLS | **켬**(자체 서명 인증서, TLS 1.2 이상). 앱은 `sslmode=require`. Tailscale 구간 암호화에 더해 DB 연결 자체도 암호화(보안 담당 의견, 2026-12-08). `require`는 서버 인증서를 검증하지 않음 → `verify-full`은 적용하지 않음 |
 
 ## 1. 처음 구축
 
@@ -153,13 +153,16 @@ docker exec cs-weekly-db psql -U postgres -c "drop database cs_weekly_restore_te
 - **RPO(복구 시점 목표)**: 백업을 사람이 스크립트로 실행하므로, 마지막 백업 이후의 변경은 잃습니다. 되돌릴 수 없는 작업 전에는 반드시 백업합니다.
 - **RTO(복구 시간 목표)**: 이 데이터 양(덤프 약 1.8MB)에서는 복원 자체가 1초 미만이고, 실제 복구 시간은 장비 준비·Tailscale 연결·계정 복원 같은 절차 시간이 대부분입니다.
 
-## 6. 삭제 (발표 뒤)
+## 6. 삭제 (2026-12-29 완료)
+
+저장소 루트에서 실행합니다. `docker compose`가 `.env`를 읽으므로 컨테이너·볼륨을 먼저 지우고 `.env`를 나중에 지웁니다.
 
 ```bash
-tailscale serve --tcp 5432 off
-docker compose down -v                  # -v: 데이터 볼륨 cs-weekly-db-data 까지 삭제
+docker compose -f onprem-db/compose.yaml down -v   # -v: 데이터 볼륨 cs-weekly-db-data 까지 삭제
+rm -rf ~/cs-weekly-db-backups onprem-db/certs
 rm -f onprem-db/.env
-rm -rf ~/cs-weekly-db-backups
+tailscale up && tailscale serve reset              # 5432 연결 설정 삭제
+tailscale logout
 ```
 
-그다음 Tailscale 관리 콘솔에서 기기 삭제. S3 백업 버킷은 `terraform destroy` 정리 순서에 따릅니다(`docs/operations.md` 9절).
+그다음 Tailscale 관리 콘솔에서 기기를 삭제합니다(로그아웃해도 콘솔의 기기 항목은 남음). S3 백업 버킷은 2026-12-28에 먼저 삭제했으므로(`docs/operations.md` 9절), 이 절차를 실행한 뒤에는 데이터를 복원할 수 없습니다.

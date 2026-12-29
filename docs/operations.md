@@ -1,22 +1,25 @@
 # 운영 문서
 
-클러스터를 켜고 끄는 방법, 접속, 보안 관련 승인 기준, 확인 기록, 배포·HTTPS 계획을 모았습니다.
+클러스터를 켜고 끄는 방법, 접속, 보안 관련 승인 기준, 확인 기록, 배포·HTTPS 전환, 삭제 기록을 모았습니다.
 구성 요약은 [README](../README.md), 앱과 맞춘 값은 앱 저장소 [`docs/contract.md`](https://github.com/johnbae7/cs-weekly/blob/main/docs/contract.md)를 봅니다.
 
-> 마지막 갱신: 2026-12-08 · 작성: 인프라 담당
+> 마지막 갱신: 2026-12-28 · 작성: 인프라 담당
+>
+> **운영 종료 (2026-12-28)**: AWS 자원을 모두 삭제했습니다(9절). 1~8절과 10절은 운영하던 때의 절차와 기록입니다.
 
-## 1. 외부 노출 범위 (2026-12-03 확인)
+## 1. 외부 노출 범위 (2026-12-10 HTTPS 전환 뒤 기준)
 
 노드 3대는 보안 그룹 `cs-weekly-nodes` 하나만 씁니다(`terraform/main/security.tf`).
 
 | 방향 | 프로토콜·포트 | 출처·대상 | 용도 |
 |---|---|---|---|
-| 인바운드 | 전체 | **같은 보안 그룹(자기 참조)** | 노드끼리만 통신. 4주차에 포트 단위로 좁힘(7절) |
-| 인바운드 | TCP 80 | 0.0.0.0/0 | 인터넷 → Ingress(Traefik). **외부에 열린 포트는 이것 하나** |
+| 인바운드 | 전체 | **같은 보안 그룹(자기 참조)** | 노드끼리만 통신. 포트 단위로 좁히는 것은 적용하지 않음(8절) |
+| 인바운드 | TCP 80 | 0.0.0.0/0 | 인터넷 → Ingress(Traefik). Let's Encrypt HTTP-01 확인, http → https 이동 |
+| 인바운드 | TCP 443 | 0.0.0.0/0 | 인터넷 → Ingress(Traefik), TLS 종료. **외부에 열린 포트는 80·443 둘** |
 | 아웃바운드 | 전체 | 0.0.0.0/0 | SSM, 이미지 레지스트리, 외부 LLM API 등 |
 
 - 22(SSH), 6443(API 서버), 10250(kubelet)은 외부에 열지 않습니다. 노드 접속은 SSM Session Manager, `kubectl`은 SSM 포트 포워딩을 씁니다.
-- 443은 HTTPS 전환 때 엽니다(7절). 그 전에는 닫아 둡니다(2026-12-03 닫음).
+- 443은 HTTPS 전환 때(2026-12-10) 열었습니다(7절). 그 전에는 닫아 두었습니다.
 - 워커 노드와 온프레미스 DB는 Tailscale로 연결합니다(10절). Tailscale은 노드가 **밖으로** 연결하는 방식이라 보안 그룹에 포트를 새로 열지 않았습니다. tailnet 안에서는 정책상 `tag:k8s` → `tag:db` 5432만 허용합니다.
 
 확인 명령:
@@ -203,7 +206,7 @@ docker exec cs-weekly-db psql -U cs_owner -d cs_weekly -c \
 - **태그 변경 PR 자동화**: GitHub App으로 함(권한을 인프라 저장소 contents·pull requests로 한정, 개인 계정과 무관). deploy key는 브랜치 push까지만 되고 PR 생성(API)은 안 됨. App은 PR까지만 만들고 머지는 사람이 함(브랜치 보호로 main 직접 push 불가).
 - 1차 배포(12/10)는 인프라 담당이 SSM 터널로 `helm`으로 직접 배포했습니다.
 
-## 7. HTTPS 전환 계획
+## 7. HTTPS 전환 (2026-12-10 완료)
 
 | 단계 | 시한 |
 |---|---|
@@ -236,7 +239,9 @@ docker exec cs-weekly-db psql -U cs_owner -d cs_weekly -c \
 4. 쿠키 `Secure` 속성이 바뀌므로 사용자는 다시 로그인
 5. 443 규칙은 원인을 고칠 때까지 두거나 다시 닫음
 
-## 8. 4주차 보안 그룹 축소 때 참고
+## 8. 보안 그룹 축소 때 참고 (적용하지 않음)
+
+운영 종료까지 노드 간 전체 허용을 유지했습니다. 남은 개선점으로 기록합니다.
 
 노드 간 전체 허용을 포트 단위로 좁힐 때 이 클러스터에서 실제로 쓰는 것:
 
@@ -252,35 +257,52 @@ docker exec cs-weekly-db psql -U cs_owner -d cs_weekly -c \
 
 축소 전 규칙을 기록해 두고, 축소 직후 노드 Ready·노드 간 Pod 통신·DNS·`kubectl top`·외부 접속을 확인합니다(앱 저장소 `docs/memo-infra.md` 12번 시험 순서).
 
-## 9. 정리(삭제) 순서 (12/28 발표 뒤)
+## 9. 정리(삭제) 순서와 기록 (2026-12-28)
 
-1. 클러스터 안 자원 정리(PVC로 생긴 EBS 볼륨 등 Terraform 밖 자원)
-2. DB 백업 버킷 비우기(`cs-weekly-db-backup-<계정ID>`, 버전 관리를 켜 두어서 **모든 버전**까지). 비우지 않으면 다음 단계에서 버킷이 삭제되지 않음
-3. `cd terraform/main && terraform destroy`
-4. 상태 버킷 비우기(버전 관리를 켜 두어서 **모든 버전**까지 지워야 함)
-5. `cd terraform/bootstrap && terraform destroy`
-6. 온프레미스 DB 장비 정리(`onprem-db/README.md` 6절: serve 해제, 컨테이너·볼륨·`.env`·로컬 백업 삭제), Tailscale 기기 삭제와 tailnet 정리
-7. 콘솔에서 남은 자원 확인(Tag Editor `Project=cs-weekly`, Billing)
+1. **남길 기록 확인**: Grafana 지표와 Argo CD 화면은 노드 EBS와 함께 사라지므로 필요한 화면을 먼저 캡처
+2. **도메인 레코드 삭제 → 확인**: EIP를 반납하기 **전에** A 레코드를 지움. 레코드가 남은 채 반납하면 그 IP를 새로 받은 사람의 서버로 도메인이 연결될 수 있음(dangling DNS). 도메인 네임서버에 직접 물어 `NXDOMAIN`인지 확인
+3. DB 백업 버킷 비우기(버전 관리를 켜 두어서 **모든 버전과 삭제 표시**까지). 비우지 않으면 다음 단계에서 버킷이 삭제되지 않음
+4. `cd terraform/main && terraform plan -destroy -out=destroy.tfplan` → 목록 확인 → `terraform apply destroy.tfplan`(저장한 계획은 확인을 묻지 않고 바로 적용)
+5. Parameter Store `/cs-weekly/prod/*` 삭제(Terraform 밖에서 만든 값). 키 자체는 각 서비스(LLM, 메일, Discord)에서 따로 폐기
+6. 상태 버킷을 비우고(모든 버전) **AWS CLI로 버킷 삭제**
+7. 온프레미스 DB 장비 정리(`onprem-db/README.md` 6절), Tailscale 기기 삭제와 tailnet 정리
+8. 남은 자원 확인(서비스별 조회, Billing). 태그 검색에는 삭제한 자원이 한동안 남아 보일 수 있으므로 서비스별 조회로 확인
+
+**상태 버킷을 `terraform destroy`로 지우지 않는 이유**: `terraform/bootstrap`의 상태 파일도 그 버킷 안에 있습니다. 버킷을 비우면 Terraform이 지울 대상을 알 수 없고, 비우지 않으면 버킷이 삭제되지 않습니다. 그래서 `terraform/main`의 자원이 0개인 것을 확인한 뒤 마지막에 CLI로 지웁니다.
+
+**삭제 기록 (2026-12-28)**
+
+| 단계 | 결과 |
+|---|---|
+| 도메인 레코드 | 네임서버 3곳 `NXDOMAIN` 확인 |
+| DB 백업 버킷 | 객체 18개 삭제 |
+| `terraform/main` | 30개 삭제(`0 added, 0 changed, 30 destroyed`), 상태에 남은 자원 0개 |
+| Parameter Store | 6개 삭제 |
+| 상태 버킷 | 객체 버전·삭제 표시 35개 삭제 뒤 버킷 삭제 |
+| 남은 자원 조회 | EC2 `terminated`, EBS·EIP·프로젝트 VPC·S3·노드 IAM 역할 없음. 계정에서 조회한 17개 리전에 EC2·EBS·EIP·NAT·ELB·RDS·EKS·ElastiCache 없음 |
+| Discord 웹훅, Tailscale 워커 2대 | 삭제 |
+| 온프레미스 DB (2026-12-29) | 데이터가 더 필요 없는 것을 확인한 뒤 컨테이너·볼륨, 로컬 백업, `.env`, 서버 인증서·키 삭제 |
+| Tailscale DB 장비 (2026-12-29) | `serve` 설정 삭제, 로그아웃, 콘솔에서 기기 삭제 |
 
 ## 10. 온프레미스 DB (Tailscale 연결)
 
-배포 DB는 RDS 대신 온프레미스 장비의 PostgreSQL 18입니다(앱 담당 동의, 앱 저장소 PR #5). 구축·백업·복원·이전·삭제 절차는 [`onprem-db/README.md`](../onprem-db/README.md).
+배포 DB는 RDS 대신 온프레미스 장비의 PostgreSQL 18입니다(앱 담당 동의, 앱 저장소 PR #5). 구축·백업·복원·삭제 절차는 [`onprem-db/README.md`](../onprem-db/README.md).
 
 ```
-backend Pod → 워커 노드(tag:k8s) ══ Tailscale(WireGuard) ══▶ DB 장비(tag:db) 100.107.246.47:5432
+backend Pod → 워커 노드(tag:k8s) ══ Tailscale(WireGuard) ══▶ DB 장비(tag:db) 100.x:5432
                                                            └ tailscale serve → 127.0.0.1:5432 → Docker postgres:18
 ```
 
 | 항목 | 값 |
 |---|---|
-| DB 장비 | 인프라 담당 맥북(`cs-weekly-db`). 발표(12/28)까지 운영하고 발표 뒤 삭제 |
+| DB 장비 | 인프라 담당 맥북. 2026-12-27에 다른 맥북으로 옮김(백업에서 복원, tailnet 주소 변경, 평문·슈퍼유저 거부 재확인). 발표(12/28)까지 운영 |
 | 디스크 암호화 | macOS **FileVault 켜짐**(2026-12-07 확인) |
 | 방화벽 | macOS 방화벽 켜짐. DB 포트는 `127.0.0.1`에만 바인딩, tailnet은 `tailscale serve`로만 노출 |
 | 접근 정책 | [`tailscale/policy.hujson`](../tailscale/policy.hujson): `tag:k8s` → `tag:db` tcp 5432만, 저장할 때 자동 시험 |
 | 앱 연결 | `DATABASE_URL`·`MIGRATION_DATABASE_URL` 호스트 = DB 장비 tailnet 주소, **`sslmode=require`** |
-| DB TLS (2026-12-08) | PostgreSQL `ssl=on`(자체 서명, TLS 1.2 이상), `pg_hba.conf`는 `hostssl`만 허용 → **평문 접속 거부**. Tailscale 구간 암호화에 더해 DB 연결 자체도 암호화(보안 담당 의견). `tailscale serve --tcp`는 TCP를 그대로 넘기므로 Pod ↔ PostgreSQL 끝까지 TLS. `require`는 인증서를 검증하지 않음 → `verify-full`은 4주차 검토. **클러스터 경로 재검증 2026-12-23**(평문·슈퍼유저 거부, SCRAM 저장 확인, `onprem-db/README.md` 2절) |
+| DB TLS (2026-12-08) | PostgreSQL `ssl=on`(자체 서명, TLS 1.2 이상), `pg_hba.conf`는 `hostssl`만 허용 → **평문 접속 거부**. Tailscale 구간 암호화에 더해 DB 연결 자체도 암호화(보안 담당 의견). `tailscale serve --tcp`는 TCP를 그대로 넘기므로 Pod ↔ PostgreSQL 끝까지 TLS. `require`는 인증서를 검증하지 않음 → `verify-full`은 적용하지 않음. **클러스터 경로 재검증 2026-12-23**(평문·슈퍼유저 거부, SCRAM 저장 확인, `onprem-db/README.md` 2절) |
 | 백업 | `onprem-db/backup.sh`: `pg_dump -Fc` + `pg_dumpall --globals-only` → 장비 `~/cs-weekly-db-backups`(7일) + **S3 `cs-weekly-db-backup-<계정ID>`**(SSE-S3, 퍼블릭 차단, **30일 뒤 자동 삭제**) |
-| 교육 종료 뒤 삭제 | 장비: `onprem-db/README.md` 6절, S3: 9절 2번 |
+| 교육 종료 뒤 삭제 | 장비: `onprem-db/README.md` 6절, S3: 9절 3번 |
 
 **개인정보 보관 기간과 백업**
 
